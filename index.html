@@ -11,7 +11,7 @@
     :root {
       --ground: #ebe8e1; --card: #fff; --ink: #16181d; --dim: #4a4d55; --line: #ebe8e1;
       --safe: #0b5d1e; --armed: #a8001c; --flight: #0b3d91; --idle: #3a3d45; --amber: #8a4b00;
-      --sim: #4c1d95; --bench: #ff8a00; --ematch: #ffd400;
+      --sim: #4c1d95;
     }
     * { box-sizing: border-box; margin: 0; }
     [hidden] { display: none !important; }
@@ -28,18 +28,16 @@
     .word { font-size: 38px; font-weight: 800; letter-spacing: .02em; line-height: 1.05; }
     .sub { font-size: 18px; font-weight: 600; }
     .lastknown { font-size: 18px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; }
+    .restored { font-size: 17px; font-weight: 700; }
     .linkline { display: flex; margin-top: 6px; font-weight: 600; }
     .linkline .ic { margin-top: .08em; }
     #btn { display: block; width: calc(100% - 32px); margin: 8px 16px 0; }
     .banner { margin: 8px 16px 0; padding: 6px 8px; border-radius: 12px; text-align: center; font-weight: 900; line-height: 1.15; }
     .b-sim { background: var(--sim); color: #fff; font-size: 34px; letter-spacing: .3em; text-indent: .3em; }
-    .b-bench { background: var(--bench); color: #000; font-size: 24px; letter-spacing: .04em; border: 4px solid #000; }
     .b-fault { background: var(--armed); color: #fff; font-size: 20px; text-align: left; padding: 8px 12px; }
     .b-fault .what { display: flex; align-items: center; }
     .b-fault .ic { width: 30px; height: 30px; }
     .b-fault .reason { font-size: 18px; font-weight: 700; margin: 2px 0 0 40px; }
-    .b-ematch { background: var(--ematch); color: #000; font-size: 22px; border: 8px solid;
-      border-image: repeating-linear-gradient(135deg, #000 0 10px, var(--ematch) 10px 20px) 8; border-radius: 0; }
     main { padding: 0 16px 8px; }
     .view { display: none; } .view.on { display: block; }
     h2 { font-size: 14px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); margin: 14px 4px 6px; font-weight: 700; }
@@ -78,8 +76,9 @@
     .ready.yes { background: var(--safe); color: #fff; } .ready.no { background: var(--armed); color: #fff; }
     .big.refuse { background: var(--card); color: var(--ink); border: 3px solid var(--ink); font-size: 19px; }
     .note { margin: 8px 4px 0; font-size: 15px; color: var(--dim); }
-    #log-st, #log-err { margin: 8px 4px 0; font-size: 15px; color: var(--dim); }
-    #log-st.ok { color: var(--safe); font-weight: 700; } #log-st.bad, #log-err { color: var(--armed); font-weight: 700; }
+    .note.bad { color: var(--armed); font-weight: 700; }
+    .log { background: var(--card); border-radius: 12px; margin-top: 8px; padding-bottom: 8px; border-left: 8px solid var(--line); }
+    .log.newest { border-left-color: var(--ink); } .log .btns { padding: 0 10px; }
     .links, .btns { display: flex; flex-wrap: wrap; gap: 8px; padding: 9px 14px; }
     .btns { padding: 0; margin-top: 8px; }
     #pkt .row { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 14px; padding: 5px 14px; }
@@ -103,17 +102,7 @@
     <section class="view" id="v-flight"><div id="r-flight"></div></section>
     <section class="view" id="v-bench">
       <div id="r-bench"></div>
-      <h2>Flight log</h2>
-      <p class="note">A separate radio link to the XIAO flight computer (XIAO-LOG), disarmed and on the ground.</p>
-      <div class="btns">
-        <button id="log-btn" type="button">Download from XIAO-LOG</button>
-        <button id="log-save" type="button">Save file</button>
-        <button id="log-view" type="button">View flight</button>
-        <button id="log-confirm" type="button">Confirm saved</button>
-        <button id="log-discard" type="button">Discard log</button>
-      </div>
-      <p id="log-st">idle</p>
-      <p id="log-err"></p>
+      <div id="tracker"></div>
       <div class="btns"><a class="btn" href="flight_review.html">Review a saved flight</a></div>
       <h2>Packet fields</h2>
       <div class="card" id="pkt"><div class="row"><span class="k">Packet</span><span class="v">no packet</span></div></div>
@@ -132,25 +121,23 @@
     <button type="button" data-view="bench">Bench</button>
     <button type="button" data-view="link">Link</button>
   </nav>
-  <!-- Generated codec (proto/gen/htg4_msg.js) and the envelope parser and viewer, served beside this page.
-       log_download.js is the XIAO log transfer. It does not share the XIAO-GS connection. -->
-  <script src="htg4_msg.js?v=2575001"></script>
-  <script src="gs_envelope.js?v=2575001"></script>
-  <script src="log_download.js?v=2575001"></script>
+  <!-- Generated codec (proto/gen/htg4_msg.js), the ground station link and viewer (gs_envelope.js) and
+       the Tracker link and log download (log_download.js), served beside this page. -->
+  <script src="htg4_msg.js?v=4060150"></script>
+  <script src="gs_envelope.js?v=4060150"></script>
+  <script src="log_download.js?v=4060150"></script>
 <script>
 (function () {
   "use strict";
   /* Same UUIDs as firmware/apps/gs/main/gs_ble.hpp (and xiao-tracker ui_ble.h). */
   const SVC = "8aa1a001-c0de-4b1e-9a11-58414f2d4753";
   const DOWN = "8aa1a002-c0de-4b1e-9a11-58414f2d4753";
-  const UP = "8aa1a003-c0de-4b1e-9a11-58414f2d4753"; // command intents (apps/gs/README.md "Command contract")
+  const UP = "8aa1a003-c0de-4b1e-9a11-58414f2d4753"; // requests, phone time and location (apps/gs/README.md "Command contract")
   const $ = function (id) { return document.getElementById(id); };
   let viewer = new GsEnvelope.Viewer(HTG4Msg);
   let now = function () { return Date.now(); };
   const REGION = { pkt: "pkt", link: "link" }; // the other regions are r-<name>
   const shown = {};
-  let up = null; // the up characteristic while connected
-  let writing = Promise.resolve(); // one GATT write at a time
 
   // Writes a region only when its text changed, so a button is not replaced under a finger.
   function draw() {
@@ -171,15 +158,25 @@
     $("btn").hidden = viewer.ble === "connected" || viewer.ble === "connecting";
   }
 
-  function feed(env) {
-    viewer.onEnvelope(env, now());
-    draw();
-  }
-
   function setSt(t, ble) {
     $("st").textContent = t;
     if (ble) viewer.setBle(ble);
     draw();
+  }
+
+  const gs = new GsEnvelope.GsLink(HTG4Msg, { svc: SVC, down: DOWN, up: UP }, {
+    onEnvelope: function (env) { viewer.onEnvelope(env, now()); draw(); },
+    onState: setSt,
+    now: function () { return Date.now(); },
+  });
+  // The Tracker card on the Bench tab: its own Bluetooth link, for the logs and the unlock.
+  const trk = LogDownload.bind($("tracker"), function (up) { viewer.setTracker(up); draw(); });
+
+  // The phone's location for the ground station's distance and bearing (WEB.md, Location). Denied or
+  // unavailable: nothing is sent, and the ground station shows "no phone fix".
+  if (navigator.geolocation) {
+    navigator.geolocation.watchPosition(function (pos) { gs.fix.update(pos); }, function () { /* nothing to send */ },
+      { enableHighAccuracy: true, maximumAge: GsEnvelope.LOCATION_EVERY_MS });
   }
 
   // The selected view is the page's own state, kept in the address (#flight) so a reload keeps
@@ -201,42 +198,8 @@
     return b[0];
   }
 
-  // Writes one intent on the up characteristic. The relay holds it, signs it and retries it; the
-  // page does not re-send. done(err) gets "" when the ground station took the write.
-  function send(intent, done) {
-    if (!up || viewer.ble !== "connected") {
-      done("phone not connected to the ground station");
-      return;
-    }
-    const ch = up;
-    const bytes = GsEnvelope.encodeIntent(HTG4Msg, intent);
-    writing = writing.then(function () {
-      return (ch.writeValueWithResponse ? ch.writeValueWithResponse(bytes) : ch.writeValue(bytes));
-    }).then(function () { done(""); }, function (e) { done(String(e.message || e)); });
-  }
-
-  // Unlock is signed by the relay and is not sent on LoRa. The page reads the 18 signed bytes
-  // back from the up characteristic and writes them to the rocket (XIAO-LOG unlock).
-  function sendUnlock(intent, done) {
-    if (!up || viewer.ble !== "connected") {
-      done("phone not connected to the ground station");
-      return;
-    }
-    const ch = up;
-    const bytes = GsEnvelope.encodeIntent(HTG4Msg, intent);
-    writing = writing.then(function () {
-      return (ch.writeValueWithResponse ? ch.writeValueWithResponse(bytes) : ch.writeValue(bytes)).then(function () {
-        return ch.readValue();
-      }).then(function (signed) {
-        const raw = new Uint8Array(signed.buffer, signed.byteOffset, signed.byteLength);
-        if (raw.length !== LogDownload.UNLOCK_BYTES) throw new Error("ground station did not return the signed unlock");
-        return LogDownload.sendToRocket(raw);
-      });
-    }).then(function (reason) { done("", reason); }, function (e) { done(String(e.message || e)); });
-  }
-
-  // A tap on a page button: one intent, or a change to what the page shows (the Arm confirm step,
-  // a find option, the unlock confirm step).
+  // A tap on a page button: one request, or a change to what the page shows (the Arm confirm step,
+  // the unlock confirm step). The unlock goes to the ground station to be signed and then to the Tracker.
   document.addEventListener("click", function (ev) {
     const b = ev.target.closest("button[data-press]");
     if (!b) return;
@@ -244,29 +207,22 @@
     draw();
     if (!intent) return;
     if (intent.via === "rocket-ble") {
-      sendUnlock(intent, function (err, reason) {
-        if (err) viewer.sent(err);
-        else viewer.noteUnlock(reason);
-        draw();
-      });
+      gs.unlockTo(trk.tracker, intent).then(function (answer) { viewer.noteUnlock(answer); draw(); },
+        function (e) { viewer.sent(String(e.message || e)); draw(); });
       return;
     }
-    send(intent, function (err) {
-      viewer.sent(err);
-      draw();
-    });
+    gs.request(intent).then(function (err) { viewer.sent(err); draw(); });
   });
 
-  // Once a second: ages count up, and the keepalive goes when it is due. A page in the background
-  // sends no keepalive (PG-3); a closed page sends nothing.
+  // Once a second: ages count up, the keepalive goes when it is due, and the location when one is due.
+  // A page in the background sends no keepalive (PG-3); a closed page sends nothing.
   function tick() {
     if (viewer.keepaliveDue(now(), document.visibilityState === "visible")) {
-      send(viewer.keepaliveIntent(now(), tapByte()), function (err) {
-        viewer.keepaliveSent(err);
-        draw();
-      });
+      gs.request(viewer.keepaliveIntent(now(), tapByte())).then(function (err) { viewer.keepaliveSent(err); draw(); });
     }
+    gs.tick(Date.now());
     draw();
+    trk.draw();
   }
   document.addEventListener("visibilitychange", tick);
 
@@ -276,28 +232,11 @@
     return new URLSearchParams(location.search).get("hil") === "1";
   }
 
-  async function subscribe(dev) {
-    setSt("connecting " + (dev.name || ""), "connecting");
-    const server = await dev.gatt.connect();
-    const svc = await server.getPrimaryService(SVC);
-    const down = await svc.getCharacteristic(DOWN);
-    try {
-      up = await svc.getCharacteristic(UP);
-    } catch (e) {
-      up = null; // a ground station with no up characteristic: every tap reports not sent
-    }
-    await down.startNotifications();
-    down.addEventListener("characteristicvaluechanged", function (ev) {
-      if (ev.target.value) feed(GsEnvelope.parse(ev.target.value));
-    });
-    dev.addEventListener("gattserverdisconnected", function () {
-      up = null;
-      setSt("disconnected", "disconnected");
-    });
-    setSt("subscribed", "connected");
-    try {
-      feed(GsEnvelope.parse(await down.readValue()));
-    } catch (e) { /* the notify path is enough */ }
+  // A ground station this page was granted before (Chrome's getDevices), or null.
+  async function granted() {
+    if (!navigator.bluetooth || typeof navigator.bluetooth.getDevices !== "function") return null;
+    const devices = await navigator.bluetooth.getDevices();
+    return devices.find(function (d) { return d.name === "XIAO-GS"; }) || null;
   }
 
   async function connect() {
@@ -323,7 +262,13 @@
           setSt("test mode: " + wanted + " is not granted", "idle");
           return;
         }
-        await subscribe(dev);
+        await gs.open(dev);
+        return;
+      }
+      // The ground station picked before, or one Chrome already granted this page: no device list.
+      const known = gs.dev || await granted();
+      if (known) {
+        await gs.open(known);
         return;
       }
       setSt("picker...");
@@ -331,27 +276,32 @@
         filters: [{ name: "XIAO-GS" }, { services: [SVC] }],
         optionalServices: [SVC],
       });
-      await subscribe(dev);
+      await gs.open(dev);
     } catch (e) {
       setSt(String(e), "idle");
     }
   }
 
   $("btn").addEventListener("click", connect);
-  setInterval(tick, 1000);
+  // After a reload, reconnect on its own where Chrome allows; otherwise the button is one tap, no list.
+  if (!hilTestMode()) {
+    granted().then(function (dev) { if (dev) return gs.open(dev); }).catch(function (e) { setSt(String(e.message || e), "idle"); });
+  }
+  const ticking = setInterval(tick, 1000);
   draw();
-  // Test hook (firmware/tests/gs/look_gs_web.js): show a prepared viewer at a fixed time, with no radio.
-  // The selected view stays the page's own.
+  // Test hook (firmware/tests/web/look_web_page.js): show a prepared viewer and Tracker card at a fixed
+  // time, with no radio. The selected view stays the page's own.
   window.GsPageTest = {
-    show: function (v, atMs) {
+    show: function (v, atMs, session) {
+      clearInterval(ticking); // a prepared state stays as shown
       v.view = viewer.view;
       viewer = v;
       now = function () { return atMs; };
       draw();
+      $("tracker").innerHTML = (session || new LogDownload.Session()).html(atMs);
     },
   };
 })();
-LogDownload.bind({ button: "log-btn", save: "log-save", view: "log-view", confirm: "log-confirm", discard: "log-discard", status: "log-st", error: "log-err" });
 </script>
 </body>
 </html>

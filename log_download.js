@@ -1,30 +1,42 @@
-/* XIAO flight-log download (#265). Separate from the Heltec XIAO-GS link in gs_envelope.js.
- * Wire layout is logdl.hpp. Browser: globalThis.LogDownload. Node: module.exports.
+/* The Tracker side of the phone page (docs/design/web/WEB.md; tracker/channels.md, Log download; #265): one
+ * Bluetooth link to the Tracker (Tracker) for the log download and the rocket-found unlock, and the
+ * download as the page shows it (Session). Separate from the ground station link in gs_envelope.js.
+ * Wire layout is proto/trk_ble_command.yaml, trk_ble_chunk.yaml and trk_ble_status.yaml (version 2;
+ * docs/design/tracker/channels.md, Log download). Browser: globalThis.LogDownload. Node: module.exports.
  * The page saves the file in the browser. It does not upload it anywhere. */
 (function () {
   "use strict";
   const DEVICE_NAME = "XIAO-LOG";
   const SERVICE = "8aa1c001-c0de-4b1e-9a11-58414f2d4753";
   const STATUS = "8aa1c002-c0de-4b1e-9a11-58414f2d4753";
-  const CONTROL = "8aa1c003-c0de-4b1e-9a11-58414f2d4753";
+  const COMMANDS = "8aa1c003-c0de-4b1e-9a11-58414f2d4753";
   const DATA = "8aa1c004-c0de-4b1e-9a11-58414f2d4753";
   const UNLOCK = "8aa1c005-c0de-4b1e-9a11-58414f2d4753";
   const UNLOCK_BYTES = 18;
-  const PAYLOAD = 200;
-  const MTU = 247;
-  const VERSION = 1;
-  const HEADER = 14;
-  const STATUS_BYTES = 16;
-  const CONTROL_BYTES = 12;
-  const OPCODE_RESUME = 1;
-  const OPCODE_ABORT = 2;
-  const OPCODE_CONFIRM = 3;
-  const OPCODE_DISCARD = 4;
+  const VERSION = 2;
+  const COMMAND_MAGIC = 0x43;
+  const CHUNK_MAGIC = 0x44;
+  const STATUS_MAGIC = 0x53;
+  const CHUNK_HEAD = 12;
+  const CHUNK_CRC = 4;
+  const PAYLOAD_MAX = 498;
+  const MTU_PREFERRED = 517;
+  const STATUS_BYTES = 88;
+  const COMMAND_BYTES = 12;
+  const LIST_MAX = 4;
+  const OP_LIST = 1;
+  const OP_SEND = 2;
+  const OP_STOP = 3;
+  const OP_CONFIRM = 4;
+  const OP_DISCARD = 5;
   const FLAG_LAST = 1;
   const FLAG_CORRUPT = 2;
   const FLAG_TRUNCATED = 4;
-  const DENY_ARMED = 1;
-  const DENY_GROUND = 2;
+  const STATUS_REFUSED = 16;
+  const LOG_OPEN = 1;
+  const LOG_GPS_TIME = 2;
+  const UNLOCK_POLL_MS = 200;
+  const UNLOCK_POLLS = 10;
   const CRC_POLY = 0xedb88320;
 
   function crc32(bytes) {
@@ -47,97 +59,128 @@
 
   function parseStatus(buf) {
     const dv = viewOf(buf);
-    if (dv.byteLength < STATUS_BYTES) return { err: "short status" };
+    if (dv.byteLength !== STATUS_BYTES) return { err: "status is " + dv.byteLength + " bytes" };
+    if (dv.getUint8(0) !== STATUS_MAGIC) return { err: "not a status" };
+    const logs = [];
+    const n = Math.min(dv.getUint8(6), LIST_MAX);
+    for (let i = 0; i < n; i++) {
+      logs.push({
+        logId: dv.getUint32(16 + 4 * i, true),
+        sizeBytes: dv.getUint32(32 + 4 * i, true),
+        startUs: dv.getBigInt64(48 + 8 * i, true),
+        open: (dv.getUint8(80 + i) & LOG_OPEN) !== 0,
+        gpsTime: (dv.getUint8(80 + i) & LOG_GPS_TIME) !== 0,
+      });
+    }
     return {
-      version: dv.getUint8(0),
-      deny: dv.getUint8(1),
-      flags: dv.getUint8(2),
+      version: dv.getUint8(1),
+      state: dv.getUint8(2),
       radio: dv.getUint8(3),
-      logId: dv.getUint32(4, true),
-      sizeBytes: dv.getUint32(8, true),
+      flags: dv.getUint8(4),
+      room: dv.getUint8(5),
+      freeBytes: dv.getUint32(8, true),
       chunkPayload: dv.getUint16(12, true),
       attMtu: dv.getUint16(14, true),
+      logs: logs,
     };
   }
 
   function parseChunk(buf) {
     const dv = viewOf(buf);
-    if (dv.byteLength < HEADER) return { err: "short chunk" };
-    const length = dv.getUint16(4, true);
-    if (HEADER + length > dv.byteLength) return { err: "truncated chunk" };
-    const payload = new Uint8Array(dv.buffer, dv.byteOffset + HEADER, length);
+    if (dv.byteLength < CHUNK_HEAD + CHUNK_CRC) return { err: "short chunk" };
+    if (dv.getUint8(0) !== CHUNK_MAGIC) return { err: "not a chunk" };
+    const length = dv.getUint16(2, true);
+    if (CHUNK_HEAD + length + CHUNK_CRC !== dv.byteLength) return { err: "truncated chunk" };
+    const payload = new Uint8Array(dv.buffer, dv.byteOffset + CHUNK_HEAD, length);
     return {
-      offset: dv.getUint32(0, true),
+      flags: dv.getUint8(1),
       length: length,
-      seq: dv.getUint16(6, true),
-      flags: dv.getUint8(8),
-      crc: dv.getUint32(10, true),
+      logId: dv.getUint32(4, true),
+      offset: dv.getUint32(8, true),
+      crc: dv.getUint32(CHUNK_HEAD + length, true),
       payload: payload,
     };
   }
 
-  function encodeControl(opcode, logId, offset) {
-    const out = new Uint8Array(CONTROL_BYTES);
+  function encodeCommand(op, logId, offset) {
+    const out = new Uint8Array(COMMAND_BYTES);
     const dv = new DataView(out.buffer);
-    dv.setUint8(0, opcode);
-    dv.setUint32(4, logId, true);
+    dv.setUint8(0, COMMAND_MAGIC);
+    dv.setUint8(1, VERSION);
+    dv.setUint8(2, op);
+    dv.setUint32(4, logId >>> 0, true);
     dv.setUint32(8, offset >>> 0, true);
     return out;
   }
 
-  function encodeChunk(offset, seq, flags, payload) {
+  function encodeChunk(logId, offset, flags, payload) {
     const body = payload instanceof Uint8Array ? payload : new Uint8Array(payload);
-    const out = new Uint8Array(HEADER + body.length);
+    const out = new Uint8Array(CHUNK_HEAD + body.length + CHUNK_CRC);
     const dv = new DataView(out.buffer);
-    dv.setUint32(0, offset >>> 0, true);
-    dv.setUint16(4, body.length, true);
-    dv.setUint16(6, seq, true);
-    dv.setUint8(8, flags);
-    dv.setUint32(10, crc32(body), true);
-    out.set(body, HEADER);
+    dv.setUint8(0, CHUNK_MAGIC);
+    dv.setUint8(1, flags);
+    dv.setUint16(2, body.length, true);
+    dv.setUint32(4, logId >>> 0, true);
+    dv.setUint32(8, offset >>> 0, true);
+    out.set(body, CHUNK_HEAD);
+    dv.setUint32(CHUNK_HEAD + body.length, crc32(body), true);
     return out;
   }
 
-  // Write the relay's signed 18-byte uplink and read the rocket's one-byte cmd_result.
-  // The characteristic decides nothing; the board's unlock core does.
-  function exchangeUnlock(ch, bytes) {
+  // Write the relay's signed 18-byte uplink and read the rocket's one-byte cmd_result. The answer
+  // reads 0 until lora and flight have judged it, so the read repeats a few times. The characteristic
+  // decides nothing: lora checks the bytes and flight judges the unlock.
+  function exchangeUnlock(ch, bytes, waitMs) {
     const body = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
     if (body.length !== UNLOCK_BYTES) return Promise.reject(new Error("signed unlock is 18 bytes"));
+    const pause = waitMs === undefined ? UNLOCK_POLL_MS : waitMs;
     const write = ch.writeValueWithResponse ? ch.writeValueWithResponse(body) : ch.writeValue(body);
-    return Promise.resolve(write).then(function () { return ch.readValue(); }).then(function (got) {
-      const dv = viewOf(got);
-      if (dv.byteLength < 1) throw new Error("rocket returned no unlock result");
-      return dv.getUint8(0);
-    });
-  }
-
-  let rocket = null;
-  function sendToRocket(bytes) {
-    if (typeof navigator === "undefined" || !navigator.bluetooth) {
-      return Promise.reject(new Error("no Web Bluetooth"));
+    function read(left) {
+      return Promise.resolve(ch.readValue()).then(function (got) {
+        const dv = viewOf(got);
+        if (dv.byteLength < 1) throw new Error("rocket returned no unlock result");
+        const result = dv.getUint8(0);
+        if (result !== 0 || left <= 1) return result;
+        return new Promise(function (done) { setTimeout(done, pause); }).then(function () { return read(left - 1); });
+      });
     }
-    const ready = rocket && rocket.gatt ? Promise.resolve(rocket) : navigator.bluetooth.requestDevice({
-      filters: [{ name: DEVICE_NAME }],
-      optionalServices: [SERVICE],
-    }).then(function (dev) { rocket = dev; return dev; });
-    return ready.then(function (dev) {
-      const link = dev.gatt.connected ? Promise.resolve(dev.gatt) : dev.gatt.connect();
-      return link.then(function (server) { return server.getPrimaryService(SERVICE); })
-        .then(function (svc) { return svc.getCharacteristic(UNLOCK); })
-        .then(function (ch) { return exchangeUnlock(ch, bytes); });
-    });
+    return Promise.resolve(write).then(function () { return read(UNLOCK_POLLS); });
   }
 
-  function denyText(deny) {
-    if (deny === DENY_ARMED) return "download refused: armed";
-    if (deny === DENY_GROUND) return "download refused: not on the ground";
-    if (deny !== 0) return "download refused: code " + deny;
-    return "";
+  // The status flags as the reasons the page shows (proto/trk_ble_status.yaml flags). sending is a
+  // state, not a reason, so it has no text here.
+  const STATUS_REASON = [
+    [STATUS_REFUSED, "download refused: the Tracker sends logs only on the pad, safe, or in Retrieval"],
+    [2, "the last request named a log the Tracker does not have; the list is read again"],
+    [4, "the last request asked for a byte past the end of the log"],
+    [8, "a stored record is too big for one chunk"],
+  ];
+  const STATUS_SENDING = 1;
+  function statusReasons(flags) {
+    return STATUS_REASON.filter(function (r) { return flags & r[0]; }).map(function (r) { return r[1]; });
   }
 
-  /* Clear the tracker's stored log. Confirm is sent only for a log this page holds in full,
-   * after the user saved it. Discard drops a log with no copy. Both name the log id, and the
-   * tracker checks it against the log on flash and clears nothing on a mismatch. */
+  // The Tracker's room facts as lines (proto/trk_ble_status.yaml room, storage's logger_health flags).
+  // Which of them block or warn is flight's and the health board's (channels.md); the page only says them.
+  const ROOM = { open: 1, closed_waiting: 2, flash_fault: 4, room_low_ok: 8, room_full_ok: 16 };
+  function roomLines(st) {
+    const out = [{ k: "Free space", text: sizeText(st.freeBytes), kind: "" }];
+    if (st.room & ROOM.flash_fault) out.push({ k: "Flash", text: "fault: the Tracker cannot write its log", kind: "stop" });
+    if (st.room & ROOM.closed_waiting) out.push({ k: "Waiting", text: "a closed log: download and clear it, or discard it", kind: "warn" });
+    if (!(st.room & ROOM.room_low_ok)) out.push({ k: "Room", text: "not enough to log a flight: download and clear", kind: "stop" });
+    else if (!(st.room & ROOM.room_full_ok)) out.push({ k: "Room", text: "low: download and clear when you can", kind: "warn" });
+    return out;
+  }
+
+  function sizeText(n) {
+    if (n < 1024) return n + " B";
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KiB";
+    return (n / (1024 * 1024)).toFixed(2) + " MiB";
+  }
+
+  /* Clear the tracker's stored log. Confirm is sent only for a closed log this page holds a full,
+   * checked copy of, saved to the phone. Discard drops a log with no copy, after a confirm. Both name
+   * the log id; storage judges them against the log on flash (storage.md, Lifecycle). */
   function confirmText(logId, bytes) {
     return "Saved " + bytes + " bytes of log " + (logId >>> 0) + ". Let the tracker reuse its flash?";
   }
@@ -146,7 +189,75 @@
     return "Discard log " + (logId >>> 0) + " WITHOUT a copy? This cannot be undone.";
   }
 
-  function Receiver(sizeBytes) {
+  // The one connection to the Tracker (channels.md, Log download): status notifications, the commands
+  // characteristic, data chunks and the unlock. hooks: onStatus(parsed), onChunk(parsed), onState(up, text).
+  const NAMES = [DEVICE_NAME, "HTG4-TRK"]; // the XIAO and the HT-G4 board (channels.md, The GATT layout)
+  function Tracker(hooks) {
+    this.hooks = hooks;
+    this.dev = null;
+    this.chr = null; // { status, commands, data, unlock }
+    this.watched = null;
+    this.writing = Promise.resolve();
+  }
+  Tracker.prototype.connected = function () {
+    return !!this.chr && !!this.dev && !!this.dev.gatt && this.dev.gatt.connected;
+  };
+  // Opens the device list (or reuses the device picked before) and subscribes.
+  Tracker.prototype.connect = async function (bluetooth) {
+    const dev = this.dev || await bluetooth.requestDevice({
+      filters: NAMES.map(function (n) { return { name: n }; }).concat([{ services: [SERVICE] }]),
+      optionalServices: [SERVICE],
+    });
+    return this.open(dev);
+  };
+  Tracker.prototype.open = async function (dev) {
+    const self = this;
+    const h = this.hooks;
+    h.onState(false, "connecting to the Tracker");
+    const server = await dev.gatt.connect();
+    const svc = await server.getPrimaryService(SERVICE);
+    const chr = {
+      status: await svc.getCharacteristic(STATUS),
+      commands: await svc.getCharacteristic(COMMANDS),
+      data: await svc.getCharacteristic(DATA),
+      unlock: await svc.getCharacteristic(UNLOCK),
+    };
+    chr.status.addEventListener("characteristicvaluechanged", function (ev) { h.onStatus(parseStatus(ev.target.value)); });
+    chr.data.addEventListener("characteristicvaluechanged", function (ev) { h.onChunk(parseChunk(ev.target.value)); });
+    await chr.status.startNotifications();
+    await chr.data.startNotifications();
+    if (this.watched !== dev) {
+      this.watched = dev;
+      dev.addEventListener("gattserverdisconnected", function () {
+        self.chr = null;
+        h.onState(false, "Tracker disconnected");
+      });
+    }
+    this.dev = dev;
+    this.chr = chr;
+    h.onState(true, "connected to " + (dev.name || "the Tracker"));
+    h.onStatus(parseStatus(await chr.status.readValue()));
+    return this.command(OP_LIST, 0, 0);
+  };
+  // One write on the commands characteristic. Resolves "" when written, else the reason.
+  Tracker.prototype.command = function (op, logId, offset) {
+    if (!this.connected()) return Promise.resolve("not connected to the Tracker");
+    const ch = this.chr.commands;
+    const bytes = encodeCommand(op, logId, offset);
+    const done = this.writing.then(function () {
+      return ch.writeValueWithResponse ? ch.writeValueWithResponse(bytes) : ch.writeValue(bytes);
+    }).then(function () { return ""; }, function (e) { return String(e.message || e); });
+    this.writing = done;
+    return done;
+  };
+  // The signed unlock bytes from the ground station; resolves with the Tracker's one-byte answer.
+  Tracker.prototype.unlock = function (bytes) {
+    if (!this.connected()) return Promise.reject(new Error("not connected to the Tracker"));
+    return exchangeUnlock(this.chr.unlock, bytes);
+  };
+
+  function Receiver(logId, sizeBytes) {
+    this.logId = logId >>> 0;
     this.sizeBytes = sizeBytes;
     this.offset = 0;
     this.parts = [];
@@ -158,6 +269,7 @@
   Receiver.prototype.accept = function (chunk) {
     if (chunk.err) return { ok: false, reason: chunk.err };
     if (crc32(chunk.payload) !== chunk.crc) return { ok: false, reason: "crc" };
+    if (chunk.logId !== this.logId) return { ok: false, reason: "log" };
     if (chunk.offset + chunk.payload.length === this.offset) return { ok: true, duplicate: true };
     if (chunk.offset !== this.offset) return { ok: false, reason: "offset" };
     this.parts.push(new Uint8Array(chunk.payload));
@@ -257,203 +369,262 @@
     URL.revokeObjectURL(url);
   }
 
-  function bind(ids) {
-    const $ = function (id) { return document.getElementById(id); };
-    const button = $(ids.button);
-    const save = $(ids.save);
-    const confirmBtn = $(ids.confirm);
-    const discardBtn = $(ids.discard);
-    const status = $(ids.status);
-    const error = $(ids.error);
-    let receiver = null;
-    let logId = 0;
-    let device = null;
-    let saved = false;
+  // GPS time starts 1980-01-06 UTC and does not step at leap seconds; UTC is 18 s behind it since 2017.
+  // The page is the one place GPS time becomes UTC (DESIGN.md, Time).
+  const GPS_EPOCH_MS = Date.UTC(1980, 0, 6);
+  const GPS_LEAP_S = 18;
+  const US_PER_MS = 1000n;
 
-    function setStatus(text, ok) {
-      status.textContent = text;
-      status.className = ok === true ? "ok" : ok === false ? "bad" : "";
+  function esc(t) {
+    return String(t).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; });
+  }
+
+  // The Tracker's log download as the page shows it (WEB.md, Bench tab; channels.md, Log download): the
+  // status and the list from the Tracker, and the page's copy of each log it has received. The page
+  // decides nothing about the log; storage judges confirm and discard. opts: timeZone, locale (tests).
+  function Session(opts) {
+    this.timeZone = opts && opts.timeZone;
+    this.locale = opts && opts.locale;
+    this.status = null;
+    this.up = false;
+    this.state = "not connected";
+    this.copies = {}; // log id -> Receiver
+    this.saved = {}; // log id -> bytes saved to the phone
+    this.sending = 0; // the log a send was asked for, 0 when none
+    this.note = "";
+    this.err = "";
+  }
+  Session.prototype.setLink = function (up, text) {
+    this.up = up;
+    this.state = text;
+    if (!up) this.sending = 0;
+  };
+  Session.prototype.entry = function (logId) {
+    const logs = this.status ? this.status.logs : [];
+    return logs.find(function (l) { return l.logId === logId; }) || null;
+  };
+  Session.prototype.onStatus = function (st) {
+    if (st.err || st.version !== VERSION) {
+      this.err = "Tracker status not read: " + (st.err || "version " + st.version);
+      return;
     }
-
-    function progress() {
-      if (!receiver) return "idle";
-      const span = receiver.corrupt || receiver.truncated ? " (log contains a damaged record)" : "";
-      if (receiver.done) return receiver.offset + " bytes" + span;
-      return receiver.offset + " / " + receiver.sizeBytes + span;
-    }
-
-    async function onChunk(event) {
-      const parsed = parseChunk(event.target.value);
-      const result = receiver.accept(parsed);
-      if (!result.ok) {
-        error.textContent = "chunk " + result.reason + " at " + receiver.offset + "; resume to retry";
-        if (device && device.gatt && device.gatt.connected && parsed.offset !== undefined) {
-          try {
-            const control = await device.gatt.getPrimaryService(SERVICE).then(function (svc) {
-              return svc.getCharacteristic(CONTROL);
-            });
-            await control.writeValue(encodeControl(OPCODE_RESUME, logId, receiver.offset));
-          } catch (e) {
-            error.textContent = "chunk " + result.reason + "; resume write failed: " + e;
-          }
-        }
-        return;
-      }
-      error.textContent = "";
-      setStatus(progress(), true);
-      if (receiver.done) setStatus("complete, " + progress(), true);
-    }
-
-    async function connect() {
-      if (!navigator.bluetooth) {
-        setStatus("no Web Bluetooth (need Chrome, HTTPS)", false);
-        return;
-      }
-      setStatus("picker...");
-      try {
-        device = await navigator.bluetooth.requestDevice({
-          filters: [{ name: DEVICE_NAME }],
-          optionalServices: [SERVICE],
-        });
-        const server = await device.gatt.connect();
-        const svc = await server.getPrimaryService(SERVICE);
-        const statusChr = await svc.getCharacteristic(STATUS);
-        const control = await svc.getCharacteristic(CONTROL);
-        const data = await svc.getCharacteristic(DATA);
-        const snap = parseStatus(await statusChr.readValue());
-        if (snap.err) {
-          setStatus(snap.err, false);
-          return;
-        }
-        if (snap.version !== VERSION) {
-          setStatus("status version " + snap.version, false);
-          return;
-        }
-        const refused = denyText(snap.deny);
-        if (refused) {
-          setStatus(refused, false);
-          return;
-        }
-        if (snap.chunkPayload !== PAYLOAD) {
-          setStatus("chunk " + snap.chunkPayload + " bytes, page expects " + PAYLOAD, false);
-          return;
-        }
-        if (!receiver || receiver.logId !== snap.logId) {
-          receiver = new Receiver(snap.sizeBytes);
-          receiver.logId = snap.logId;
-          logId = snap.logId;
-        }
-        data.removeEventListener("characteristicvaluechanged", onChunk);
-        data.addEventListener("characteristicvaluechanged", onChunk);
-        await data.startNotifications();
-        await control.writeValue(encodeControl(OPCODE_RESUME, logId, receiver.offset));
-        device.addEventListener("gattserverdisconnected", function () {
-          setStatus("disconnected, " + progress(), false);
-          button.textContent = "Resume XIAO-LOG";
-        });
-        button.textContent = "Resume XIAO-LOG";
-        setStatus(receiver.done ? "complete, " + progress() : "downloading, " + progress(), true);
-      } catch (e) {
-        setStatus(String(e), false);
-      }
-    }
-
-    async function control(opcode, id, offset) {
-      if (!device || !device.gatt || !device.gatt.connected) {
-        error.textContent = "not connected to XIAO-LOG";
-        return false;
-      }
-      try {
-        const svc = await device.gatt.getPrimaryService(SERVICE);
-        const chr = await svc.getCharacteristic(CONTROL);
-        await chr.writeValue(encodeControl(opcode, id, offset));
-        return true;
-      } catch (e) {
-        error.textContent = "write failed: " + e;
-        return false;
-      }
-    }
-
-    button.addEventListener("click", connect);
-    confirmBtn.addEventListener("click", async function () {
-      if (!receiver || !receiver.done) {
-        error.textContent = "download the whole log first";
-        return;
-      }
-      if (!saved) {
-        error.textContent = "save the file first";
-        return;
-      }
-      if (!confirm(confirmText(logId, receiver.offset))) return;
-      if (await control(OPCODE_CONFIRM, logId, receiver.offset)) {
-        setStatus("confirmed; the tracker clears it when it is on the ground and disarmed", true);
-        receiver = null;
-        saved = false;
-      }
+    this.err = "";
+    this.status = st;
+    // An open log grows: a copy that reached the end it had is not complete any more.
+    const self = this;
+    st.logs.forEach(function (l) {
+      const r = self.copies[l.logId];
+      if (!r) return;
+      r.sizeBytes = l.sizeBytes;
+      r.done = r.offset >= l.sizeBytes && (!l.open || r.done);
     });
-    discardBtn.addEventListener("click", async function () {
-      if (!logId) {
-        error.textContent = "connect first, to read the log id";
-        return;
-      }
-      if (!confirm(discardText(logId))) return;
-      if (await control(OPCODE_DISCARD, logId, 0)) {
-        setStatus("discard sent for log " + (logId >>> 0), true);
-        receiver = null;
-        saved = false;
-      }
+    if (!(st.flags & STATUS_SENDING)) this.sending = 0;
+  };
+  // Send log X from byte N: from the start, or from where the page's copy stopped (resume after a drop).
+  // Returns the command to write, or null.
+  Session.prototype.download = function (logId) {
+    const l = this.entry(logId);
+    if (!l) return null;
+    let r = this.copies[logId];
+    if (!r) r = this.copies[logId] = new Receiver(logId, l.sizeBytes);
+    this.sending = logId;
+    this.note = "";
+    return { op: OP_SEND, logId: logId, offset: r.offset };
+  };
+  Session.prototype.stop = function () {
+    this.sending = 0;
+    return { op: OP_STOP, logId: 0, offset: 0 };
+  };
+  // A data chunk. Returns a command to write when the page must ask again from its last good offset
+  // (a failed CRC or a gap), else null. A chunk of a log the page did not ask for is ignored.
+  Session.prototype.onChunk = function (chunk) {
+    const r = this.copies[this.sending];
+    if (!r) return null;
+    const got = r.accept(chunk);
+    if (got.ok) {
+      this.note = "";
+      if (r.done) this.sending = 0;
+      return null;
+    }
+    if (got.reason === "log") return null;
+    this.note = "chunk " + got.reason + " at byte " + r.offset + ", asking again from there";
+    return { op: OP_SEND, logId: r.logId, offset: r.offset };
+  };
+  // A full, checked copy: every byte of a closed log, each chunk through its CRC (WEB.md).
+  Session.prototype.checked = function (logId) {
+    const l = this.entry(logId);
+    const r = this.copies[logId];
+    return !!l && !!r && !l.open && r.done && r.offset === l.sizeBytes;
+  };
+  // Clear appears only for a checked copy that is saved to the phone (David, 2026-11-11).
+  Session.prototype.canClear = function (logId) {
+    const r = this.copies[logId];
+    return this.checked(logId) && this.saved[logId] === r.offset;
+  };
+  Session.prototype.clear = function (logId) {
+    if (!this.canClear(logId)) return null;
+    this.note = "Clear sent for log " + logId + "; the Tracker clears it on the ground, disarmed";
+    return { op: OP_CONFIRM, logId: logId, offset: 0 };
+  };
+  // Discard without download. The page asks first (discardText); this is the command after a yes.
+  Session.prototype.discard = function (logId) {
+    if (!this.entry(logId)) return null;
+    delete this.copies[logId];
+    delete this.saved[logId];
+    this.note = "Discard sent for log " + logId;
+    return { op: OP_DISCARD, logId: logId, offset: 0 };
+  };
+  Session.prototype.markSaved = function (logId) {
+    const r = this.copies[logId];
+    if (r) this.saved[logId] = r.offset;
+  };
+  // A log's start: GPS time shown in the phone's local time once the rocket had a fix, otherwise time
+  // since boot, and not known until storage supplies it (#554).
+  Session.prototype.startText = function (l, nowMs) {
+    if (l.startUs === 0n) return "start time not known yet";
+    const ms = Number(l.startUs / US_PER_MS);
+    if (!l.gpsTime) return "started " + Math.round(ms / 60000) + " min after boot";
+    const utc = GPS_EPOCH_MS + ms - GPS_LEAP_S * 1000;
+    const day = { year: "numeric", month: "numeric", day: "numeric", timeZone: this.timeZone };
+    const same = new Intl.DateTimeFormat(this.locale, day).format(utc) === new Intl.DateTimeFormat(this.locale, day).format(nowMs);
+    const o = { hour: "numeric", minute: "2-digit", timeZoneName: "short", timeZone: this.timeZone };
+    if (!same) {
+      o.month = "short";
+      o.day = "numeric";
+    }
+    return "started " + new Intl.DateTimeFormat(this.locale, o).format(utc);
+  };
+  Session.prototype.copyText = function (logId) {
+    const r = this.copies[logId];
+    if (!r) return "";
+    const dmg = r.corrupt || r.truncated ? ", the log has a damaged record" : "";
+    if (this.checked(logId)) return "full copy, checked" + (this.saved[logId] === r.offset ? ", saved" : ", not saved yet") + dmg;
+    return (this.sending === logId ? "downloading " : "have ") + r.offset + " of " + r.sizeBytes + " bytes" + dmg;
+  };
+  // The Bench tab's Tracker card as HTML. Buttons carry data-log (the action) and data-id (the log).
+  Session.prototype.html = function (nowMs) {
+    const self = this;
+    const btn = function (act, id, label, cls) {
+      return '<button type="button"' + (cls ? ' class="' + cls + '"' : "") + ' data-log="' + act + '" data-id="' + id + '">' + esc(label) + "</button>";
+    };
+    let out = '<h2>Tracker logs</h2><div class="card"><div class="row"><span class="k">Tracker</span><span class="v">' + esc(this.state) + "</span></div>";
+    const st = this.status;
+    if (st && this.up) {
+      out += roomLines(st).map(function (x) {
+        return '<div class="row"><span class="k">' + esc(x.k) + '</span><span class="v' + (x.kind ? " v-" + x.kind : "") + '">' + esc(x.text) + "</span></div>";
+      }).join("");
+    }
+    out += "</div>";
+    if (!this.up) {
+      return out + '<div class="btns">' + btn("connect", 0, "Connect Tracker") + "</div>" +
+        '<p class="note">A second Bluetooth link, to the rocket itself: on the pad while safe, or in Retrieval after Turn on rocket Bluetooth.</p>';
+    }
+    out += statusReasons(st ? st.flags : 0).map(function (t) { return '<p class="note bad">' + esc(t) + "</p>"; }).join("");
+    const tail = (this.note ? '<p class="note">' + esc(this.note) + "</p>" : "") + (this.err ? '<p class="note bad">' + esc(this.err) + "</p>" : "");
+    if (!st || st.logs.length === 0) return out + '<p class="note">No log on the Tracker.</p>' + tail;
+    out += st.logs.map(function (l, i) {
+      const r = self.copies[l.logId];
+      const busy = self.sending === l.logId;
+      let acts = busy ? btn("stop", l.logId, "Stop") : r && self.checked(l.logId) ? "" :
+        btn("download", l.logId, r && r.offset ? "Resume from byte " + r.offset : "Download");
+      if (r && r.offset) acts += btn("save", l.logId, "Save file") + btn("view", l.logId, "View flight");
+      if (self.canClear(l.logId)) acts += btn("clear", l.logId, "Clear");
+      if (!busy) acts += btn("discard", l.logId, "Discard without download", "refuse");
+      return '<div class="log' + (i === 0 ? " newest" : "") + '"><div class="row"><span class="k">Log ' + l.logId + (i === 0 ? ", newest" : "") +
+        '</span><span class="v">' + (l.open ? "open" : "closed") + ", " + sizeText(l.sizeBytes) + "</span></div>" +
+        '<div class="row"><span class="k">Start</span><span class="v">' + esc(self.startText(l, nowMs)) + "</span></div>" +
+        (r ? '<div class="row"><span class="k">This phone</span><span class="v">' + esc(self.copyText(l.logId)) + "</span></div>" : "") +
+        '<div class="btns">' + acts + "</div></div>";
+    }).join("");
+    return out + tail;
+  };
+
+  // The page's wiring: the Bench tab's Tracker card in region el, redrawn on each change. ask(text)
+  // is the browser's confirm; onLink(up) tells the control page the Tracker link changed.
+  function bind(el, onLink) {
+    const session = new Session();
+    let shown = "";
+    const draw = function () {
+      const h = session.html(Date.now());
+      if (h !== shown) el.innerHTML = shown = h;
+    };
+    const tracker = new Tracker({
+      onStatus: function (st) { session.onStatus(st); draw(); },
+      onChunk: function (c) {
+        const again = session.onChunk(c);
+        if (again) tracker.command(again.op, again.logId, again.offset);
+        draw();
+      },
+      onState: function (up, text) { session.setLink(up, text); if (onLink) onLink(up); draw(); },
     });
-    save.addEventListener("click", function () {
-      if (!receiver) {
-        error.textContent = "no log yet";
-        return;
-      }
-      saveFile(fileName(logId, receiver.bytes()), receiver.bytes());
-      saved = true;
-    });
-    // View flight: hand the bytes received so far to the flight review page in a new tab. It reads
-    // them from this page's memory while this page stays open; nothing is stored or uploaded.
-    const view = ids.view ? $(ids.view) : null;
-    if (view) {
-      view.addEventListener("click", function () {
-        if (!receiver) {
-          error.textContent = "no log yet";
-          return;
-        }
-        window.open(reviewAddress(URL.createObjectURL(new Blob([receiver.bytes()], { type: "application/octet-stream" }))), "_blank");
+    const run = function (cmd) {
+      if (!cmd) return;
+      tracker.command(cmd.op, cmd.logId, cmd.offset).then(function (err) {
+        if (err) session.err = "write failed: " + err;
+        draw();
       });
-    }
+    };
+    el.addEventListener("click", function (ev) {
+      const b = ev.target.closest("button[data-log]");
+      if (!b) return;
+      const id = Number(b.dataset.id);
+      const act = b.dataset.log;
+      if (act === "connect") {
+        if (!navigator.bluetooth) session.setLink(false, "no Web Bluetooth (need Chrome, HTTPS)");
+        else tracker.connect(navigator.bluetooth).catch(function (e) { session.setLink(false, String(e.message || e)); draw(); });
+      } else if (act === "download") run(session.download(id));
+      else if (act === "stop") run(session.stop());
+      else if (act === "clear") run(session.clear(id));
+      else if (act === "discard") {
+        if (window.confirm(discardText(id))) run(session.discard(id));
+      } else if (act === "save" || act === "view") {
+        const r = session.copies[id];
+        if (!r) return;
+        if (act === "save") {
+          saveFile(fileName(id, r.bytes()), r.bytes());
+          session.markSaved(id);
+        } else {
+          // The flight review page reads the bytes from this page's memory; nothing is stored or uploaded.
+          window.open(reviewAddress(URL.createObjectURL(new Blob([r.bytes()], { type: "application/octet-stream" }))), "_blank");
+        }
+      }
+      draw();
+    });
+    draw();
+    return { session: session, tracker: tracker, draw: draw };
   }
 
   const LogDownload = {
     DEVICE_NAME: DEVICE_NAME,
     SERVICE: SERVICE,
     STATUS: STATUS,
-    CONTROL: CONTROL,
+    COMMANDS: COMMANDS,
     DATA: DATA,
     UNLOCK: UNLOCK,
     UNLOCK_BYTES: UNLOCK_BYTES,
     reviewAddress: reviewAddress,
     exchangeUnlock: exchangeUnlock,
-    sendToRocket: sendToRocket,
-    PAYLOAD: PAYLOAD,
-    MTU: MTU,
+    Tracker: Tracker,
+    Session: Session,
+    statusReasons: statusReasons,
+    roomLines: roomLines,
+    PAYLOAD_MAX: PAYLOAD_MAX,
+    MTU_PREFERRED: MTU_PREFERRED,
     VERSION: VERSION,
-    OPCODE_RESUME: OPCODE_RESUME,
-    OPCODE_ABORT: OPCODE_ABORT,
-    OPCODE_CONFIRM: OPCODE_CONFIRM,
-    OPCODE_DISCARD: OPCODE_DISCARD,
+    OP_LIST: OP_LIST,
+    OP_SEND: OP_SEND,
+    OP_STOP: OP_STOP,
+    OP_CONFIRM: OP_CONFIRM,
+    OP_DISCARD: OP_DISCARD,
     FLAG_LAST: FLAG_LAST,
     FLAG_CORRUPT: FLAG_CORRUPT,
     FLAG_TRUNCATED: FLAG_TRUNCATED,
-    DENY_ARMED: DENY_ARMED,
-    DENY_GROUND: DENY_GROUND,
+    STATUS_REFUSED: STATUS_REFUSED,
     crc32: crc32,
     parseStatus: parseStatus,
     parseChunk: parseChunk,
-    encodeControl: encodeControl,
+    encodeCommand: encodeCommand,
     encodeChunk: encodeChunk,
-    denyText: denyText,
     Receiver: Receiver,
     nameInLog: nameInLog,
     fileName: fileName,

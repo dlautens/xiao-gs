@@ -8,8 +8,7 @@
 
   const GPS_EPOCH_MS = Date.UTC(1980, 0, 6), WEEK_S = 604800;
   const COMMAND_NAMES = { arm: "Arm", disarm: "Disarm", unlock: "Rocket found, unlock", ack_warning: "Ack warning",
-    sim_on: "Sim on", sim_off: "Sim off", sim_boost: "Sim launch" };
-  const FIND_NAMES = { 1: "Turn on rocket Bluetooth", 2: "Beep" };
+    sim_on: "Sim on", sim_off: "Sim off", sim_boost: "Sim launch", find_ble: "Turn on rocket Bluetooth", find_beeper: "Beep" };
 
   function median(a) {
     if (!a.length) return NaN;
@@ -62,7 +61,7 @@
     // Pass 2: sort each record into the flight's series, on log time (seconds since the first boot).
     const nav = { t: [], alt: [], vs: [], poor: [] }, baro = { t: [], alt: [] };
     const gps = { t: [], lat: [], lon: [], h: [], sv: [], hdop: [] }, noFix = [];
-    const states = [], events = [], marks = [], text = [], cmds = {}, cmdOrder = [], counts = {};
+    const states = [], events = [], marks = [], text = [], byNumber = {}, cmdList = [], counts = {};
     let meta = { demo: false, sim: false, name: "", logId: null, board: "", firmware: "", launchUtcMs: null,
       bytes: bytes.length, skippedBytes: log.skipped, restarts: boot, navFromBaro: false, noLaunch: false };
     let week = null, leap = 18, oldMarks = [], oldStates = [], tFirst = null, tLast = null;
@@ -118,11 +117,13 @@
         case "trk_command": {
           const c = M.enumName(uplinkCmd, v.cmd);
           if (c === "keepalive") break;
-          cmds[v.ticket] = { t: t, name: c === "find" ? (FIND_NAMES[v.find] || "Find") : COMMAND_NAMES[c] || c || "command " + v.cmd, result: "no answer in the log" };
-          cmdOrder.push(v.ticket);
+          // The command counter ties a command to its answer; v1 records carry a ticket too and pair the same way.
+          const entry = { t: t, name: COMMAND_NAMES[c] || c || "command " + v.cmd, result: "no answer in the log" };
+          byNumber[v.cmd_number] = entry;
+          cmdList.push(entry);
           break;
         }
-        case "trk_command_outcome": if (cmds[v.ticket]) cmds[v.ticket].result = (M.enumName(cmdResult, v.result) || "result " + v.result).replace(/_/g, " "); break;
+        case "trk_command_outcome": if (byNumber[v.cmd_number]) byNumber[v.cmd_number].result = (M.enumName(cmdResult, v.result) || "result " + v.result).replace(/_/g, " "); break;
         case "text_line": {
           const body = r.payload.subarray(6);
           text.push({ t: t, scope: ascii(body.subarray(0, v.scope_len)), text: ascii(body.subarray(v.scope_len, v.scope_len + v.text_len)) });
@@ -152,7 +153,7 @@
     const rel = function (arr) { for (let k = 0; k < arr.length; k++) arr[k] -= t0; };
     [nav.t, baro.t, gps.t, noFix].forEach(rel);
     [states, events, marks, text].forEach(function (list) { list.forEach(function (x) { x.t -= t0; }); });
-    const commands = cmdOrder.map(function (k) { cmds[k].t -= t0; return cmds[k]; });
+    const commands = cmdList.map(function (c) { c.t -= t0; return c; });
     marks.sort(function (a, b) { return a.t - b.t; });
 
     // Heights become height above the pad: the reference is what each sensor read just before launch.

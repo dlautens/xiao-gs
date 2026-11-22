@@ -1,98 +1,268 @@
-/* BLE down envelope from the ground station (firmware/apps/gs/main/gs_envelope.hpp; type 3, the
- * command report, is gs_cmd.hpp), the command intent the page writes on the up characteristic
- * (gs_cmd.hpp IntentWire), the page's link bookkeeping, and the page viewer (GsEnvelope.Viewer):
- * what each region of index.html shows, as text, from the last envelope, packet and command
- * report. The LoRa packet is decoded by proto/gen/htg4_msg.js (HTG4Msg.decodeWire); the viewer
- * reads fields by name through that codec's table, and the intent takes its command numbers and
- * find bits from the same table (lora_uplink).
+/* The ground station side of the phone page (docs/design/web/WEB.md, gs/GS.md). The down envelopes:
+ * type 2, the raw LoRa packet and its receive trailer (proto/gs_envelope.yaml, read here by hand because
+ * the generated codec has no variable-length layout), type 3, the command report
+ * (proto/gs_command_report.yaml) and type 4, the last known packet (proto/gs_last_packet.yaml), both
+ * through the generated codec. The up messages the page writes: the command request, the phone's time
+ * and its location, all through the generated codec. GsLink is the one connection to the ground station,
+ * and Viewer turns the last envelope, packet and report into the text of each page region and the taps
+ * into requests. The LoRa packet is decoded by proto/gen/htg4_msg.js (HTG4Msg.decodeWire); the viewer
+ * reads fields by name through that codec's table.
  * Browser: globalThis.GsEnvelope; Node: module.exports. */
 (function () {
   "use strict";
   const MAGIC = 0x47;
   const TYPE_RAW_LORA = 2;
   const TYPE_COMMAND = 3;
+  const TYPE_LAST = 4;
   const HEADER = 4;
   const TRAILER = 12;
-  const COMMAND_LEN = 14; // gs_cmd.hpp CommandWire
   const AGE_NONE = 0xffff;
   const CS_PER_S = 100;
-  // gs_cmd.hpp IntentWire: u8 magic, u8 version, u8 cmd, u8 channel, u16 code, u8 find, u8 tap.
-  const INTENT_MAGIC = 0x43;
-  const INTENT_VERSION = 1;
-  const INTENT_LEN = 8;
-  // Relay hold state in the type 3 report (gs_cmd.hpp HoldState).
-  const HOLD = ["idle", "holding", "echoed", "no_reply"];
   // The pad downlink period is 5 s; a packet older than two periods is shown as stale.
   const STALE_AFTER_S = 10;
 
-  function parse(buf) {
-    const dv = buf instanceof DataView ? buf : new DataView(buf.buffer || buf, buf.byteOffset || 0, buf.byteLength);
+  function viewOf(buf) {
+    if (buf instanceof DataView) return buf;
+    const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf.buffer || buf);
+    return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
+  function bytesOf(dv, from, len) {
+    return new Uint8Array(dv.buffer, dv.byteOffset + from, len);
+  }
+  // The size the format file gives a layout (proto/*.yaml size).
+  function sizeOf(Msg, name) {
+    return Msg.TABLE.wire.find(function (l) { return l.name === name; }).size;
+  }
+
+  // One down notify or read. Msg is the generated codec. A type this page does not know is skipped.
+  function parse(buf, Msg) {
+    const dv = viewOf(buf);
     if (dv.byteLength < HEADER) return { err: "short envelope (" + dv.byteLength + " B)" };
     const magic = dv.getUint8(0);
     const type = dv.getUint8(1);
     const len = dv.getUint16(2, true);
     if (magic !== MAGIC) return { err: "bad envelope magic 0x" + magic.toString(16) };
     if (HEADER + len > dv.byteLength) return { err: "truncated envelope, len " + len };
-    if (type === TYPE_COMMAND) return parseCommand(dv, len);
+    if (type === TYPE_COMMAND) return parseCommand(Msg, dv);
+    if (type === TYPE_LAST) return parseLast(Msg, dv);
     if (type !== TYPE_RAW_LORA) return { err: "envelope type " + type + " not handled", skip: true };
     if (len < TRAILER) return { err: "type 2 len " + len + " < " + TRAILER };
     const pktLen = len - TRAILER;
     const t = HEADER + pktLen;
     return {
-      packet: new Uint8Array(dv.buffer, dv.byteOffset + HEADER, pktLen),
+      packet: bytesOf(dv, HEADER, pktLen),
       rssiDbm: dv.getInt16(t, true),
       snrDb: dv.getInt16(t + 2, true) / 4,
-      ageS: dv.getUint16(t + 4, true) === AGE_NONE ? null : dv.getUint16(t + 4, true) / 100,
+      ageS: dv.getUint16(t + 4, true) === AGE_NONE ? null : dv.getUint16(t + 4, true) / CS_PER_S,
       rxOk: dv.getUint16(t + 6, true),
       rxErr: dv.getUint16(t + 8, true), // CRC + LoRa header errors (one count)
       rxRejected: dv.getUint16(t + 10, true),
     };
   }
 
-  // Type 3: the relay's one command hold (gs_cmd.hpp CommandWire). A longer payload is read by its
-  // known prefix, so a later field added at the end does not stop this page.
-  function parseCommand(dv, len) {
-    if (len < COMMAND_LEN) return { err: "type 3 len " + len + " < " + COMMAND_LEN };
-    const c = HEADER;
-    const state = dv.getUint8(c);
+  // A layout read by its known prefix, so a later field added at the end does not stop this page.
+  function decodePrefix(Msg, name, dv) {
+    const size = sizeOf(Msg, name);
+    if (dv.byteLength < size) return { err: name + " is " + dv.byteLength + " B, needs " + size };
+    try {
+      return { msg: Msg.decodeWire(name, bytesOf(dv, 0, size)) };
+    } catch (e) {
+      return { err: name + ": " + String(e.message || e) };
+    }
+  }
+
+  // Type 3: the relay's one command hold (proto/gs_command_report.yaml).
+  function parseCommand(Msg, dv) {
+    const d = decodePrefix(Msg, "gs_command_report", dv);
+    if (d.err) return { err: d.err };
+    const m = d.msg;
+    const f = Msg.fieldOf("gs_command_report", "state");
+    const refused = Msg.fieldOf("gs_command_report", "refused");
     return { command: {
-      state: HOLD[state] || "state " + state,
-      cmd: dv.getUint8(c + 1),
-      channel: dv.getUint8(c + 2),
-      find: dv.getUint8(c + 3),
-      seq: dv.getUint16(c + 4, true),
-      code: dv.getUint16(c + 6, true),
-      result: dv.getUint8(c + 8),
-      tap: dv.getUint8(c + 9),
-      refused: dv.getUint8(c + 10) === 1,
-      refusedTap: dv.getUint8(c + 11),
-      ageS: dv.getUint16(c + 12, true) / CS_PER_S,
+      state: Msg.enumName(f, m.state) || "state " + m.state,
+      cmd: m.cmd,
+      channel: m.channel,
+      cmdNumber: m.cmd_number,
+      code: m.code,
+      result: m.result,
+      tap: m.tap,
+      refused: Msg.enumName(refused, m.refused) || "reason " + m.refused,
+      refusedTap: m.refused_tap,
+      ageS: m.age_cs / CS_PER_S,
     } };
   }
 
-  // One command intent for the up characteristic (apps/gs/README.md "Command contract"). cmd is a
-  // lora_uplink command name and find a list of find option names, both from the generated codec.
-  // The page does not sign and does not pick a number; tap is the page's own byte.
-  function encodeIntent(Msg, intent) {
-    const cmdField = Msg.fieldOf("lora_uplink", "cmd");
-    const findField = Msg.fieldOf("lora_uplink", "find");
-    const cmd = cmdField.enum[intent.cmd];
-    if (cmd === undefined) throw new Error("no uplink command " + intent.cmd);
-    const find = (intent.find || []).reduce(function (m, name) {
-      if (findField.bits[name] === undefined) throw new Error("no find option " + name);
-      return m | (1 << findField.bits[name]);
-    }, 0);
-    const out = new Uint8Array(INTENT_LEN);
-    const dv = new DataView(out.buffer);
-    dv.setUint8(0, INTENT_MAGIC);
-    dv.setUint8(1, INTENT_VERSION);
-    dv.setUint8(2, cmd);
-    dv.setUint8(3, intent.channel || 0);
-    dv.setUint16(4, intent.code || 0, true);
-    dv.setUint8(6, find);
-    dv.setUint8(7, intent.tap & 0xff);
-    return out;
+  // Type 4: the last known packet with its two stamps in the phone's clock (proto/gs_last_packet.yaml).
+  // A stamp that is not known is null; no time is made up.
+  function parseLast(Msg, dv) {
+    const d = decodePrefix(Msg, "gs_last_packet", dv);
+    if (d.err) return { err: d.err };
+    const m = d.msg;
+    const fl = {};
+    Msg.bitNames(Msg.fieldOf("gs_last_packet", "flags"), m.flags).forEach(function (b) { fl[b] = true; });
+    return { last: {
+      rssiDbm: m.rssi_dbm,
+      snrDb: m.snr_qdb / 4,
+      arrivalMs: fl.arrival_known ? Number(m.arrival_ms) : null,
+      goodFixHeard: !!fl.good_fix_heard,
+      goodFixMs: fl.good_fix_heard && fl.good_fix_known ? Number(m.good_fix_ms) : null,
+      fromBeforeRestart: !!fl.from_before_restart,
+      packet: Uint8Array.from(m.pkt),
+    } };
   }
+
+  // Every field of a layout, from the values given and 0 for the rest (the reserved bytes and any
+  // field this message leaves at 0). The constant magic and version come from the format file.
+  function encodeUp(Msg, name, values) {
+    const layout = Msg.TABLE.wire.find(function (l) { return l.name === name; });
+    const all = {};
+    layout.fields.forEach(function (f) {
+      const big = f.type === "i64" || f.type === "u64";
+      let v = values[f.name] !== undefined ? values[f.name] : f.const !== undefined ? f.const : 0;
+      if (big) v = BigInt(v);
+      all[f.name] = v;
+    });
+    return Msg.encodeWire(name, all);
+  }
+
+  // One command request for the up characteristic (proto/gs_command_request.yaml). cmd is a
+  // lora_uplink command name from the generated codec. The page does not sign and does not pick a
+  // number; tap is the page's own byte.
+  function encodeIntent(Msg, intent) {
+    const cmd = Msg.fieldOf("lora_uplink", "cmd").enum[intent.cmd];
+    if (cmd === undefined) throw new Error("no uplink command " + intent.cmd);
+    return encodeUp(Msg, "gs_command_request", { cmd: cmd, channel: intent.channel || 0, code: intent.code || 0, tap: intent.tap & 0xff });
+  }
+
+  // The phone's clock time (proto/gs_phone_time.yaml), written on each connect (GS.md, Inputs).
+  function encodePhoneTime(Msg, phoneMs) {
+    return encodeUp(Msg, "gs_phone_time", { phone_ms: Math.round(phoneMs) });
+  }
+
+  const ACC_MAX_M = 65535;
+  // The phone's location from browser geolocation (proto/gs_phone_location.yaml). accuracy 0 means not
+  // given, so a reported accuracy under 1 m is sent as 1.
+  function encodePhoneLocation(Msg, coords) {
+    const acc = typeof coords.accuracy === "number" && isFinite(coords.accuracy) ?
+      Math.min(ACC_MAX_M, Math.max(1, Math.round(coords.accuracy))) : 0;
+    return encodeUp(Msg, "gs_phone_location", {
+      acc_m: acc,
+      lat_e7: Math.round(coords.latitude * 1e7),
+      lon_e7: Math.round(coords.longitude * 1e7),
+    });
+  }
+
+  // While connected, the page sends the phone's location every few seconds (WEB.md, Location). It
+  // sends a browser fix only while it is recent, so a phone that lost its fix sends nothing and the
+  // ground station shows "no phone fix" once its own freshness limit passes.
+  const LOCATION_EVERY_MS = 5000;
+  const LOCATION_FRESH_MS = 30000;
+  function PhoneFix() {
+    this.fix = null; // { coords, atMs } from the browser
+    this.sentMs = null;
+  }
+  PhoneFix.prototype.update = function (position) {
+    this.fix = { coords: position.coords, atMs: position.timestamp };
+  };
+  // True when a location should be written now.
+  PhoneFix.prototype.due = function (nowMs) {
+    if (!this.fix || nowMs - this.fix.atMs > LOCATION_FRESH_MS) return false;
+    return this.sentMs === null || nowMs - this.sentMs >= LOCATION_EVERY_MS;
+  };
+  PhoneFix.prototype.take = function (nowMs) {
+    this.sentMs = nowMs;
+    return this.fix.coords;
+  };
+  PhoneFix.prototype.reset = function () { this.sentMs = null; };
+
+  // The one connection to the ground station (WEB.md, Outputs): the down notifications, the up writes
+  // one at a time, the phone's time on each connect and its location every few seconds while connected.
+  // uuids: { svc, down, up }. hooks: onEnvelope(env), onState(text, ble), now().
+  function GsLink(Msg, uuids, hooks) {
+    this.Msg = Msg;
+    this.uuids = uuids;
+    this.hooks = hooks;
+    this.dev = null;
+    this.up = null;
+    this.watched = null; // the device whose disconnect this link listens for
+    this.writing = Promise.resolve();
+    this.fix = new PhoneFix();
+  }
+  GsLink.prototype.connected = function () {
+    return !!this.up && !!this.dev && !!this.dev.gatt && this.dev.gatt.connected;
+  };
+  GsLink.prototype.open = async function (dev) {
+    const self = this;
+    const h = this.hooks;
+    h.onState("connecting " + (dev.name || ""), "connecting");
+    const server = await dev.gatt.connect();
+    const svc = await server.getPrimaryService(this.uuids.svc);
+    const down = await svc.getCharacteristic(this.uuids.down);
+    let up = null;
+    try {
+      up = await svc.getCharacteristic(this.uuids.up);
+    } catch (e) {
+      up = null; // a ground station with no up characteristic: every tap reports not sent
+    }
+    await down.startNotifications();
+    down.addEventListener("characteristicvaluechanged", function (ev) {
+      if (ev.target.value) h.onEnvelope(parse(ev.target.value, self.Msg));
+    });
+    if (this.watched !== dev) {
+      this.watched = dev;
+      dev.addEventListener("gattserverdisconnected", function () {
+        self.up = null;
+        self.fix.reset();
+        h.onState("disconnected", "disconnected");
+      });
+    }
+    this.dev = dev;
+    this.up = up;
+    h.onState("subscribed", "connected");
+    // The phone's clock time first on each connect, so the ground station can stamp arrivals (GS.md, Inputs).
+    if (up) {
+      const err = await this.write(encodePhoneTime(this.Msg, h.now()));
+      if (err) h.onState("phone time not sent: " + err);
+    }
+    try {
+      h.onEnvelope(parse(await down.readValue(), this.Msg));
+    } catch (e) { /* the notify path is enough */ }
+  };
+  // One up write, after any write before it. Resolves "" when the ground station took it, else the reason.
+  GsLink.prototype.write = function (bytes) {
+    const ch = this.up;
+    if (!ch || !this.connected()) return Promise.resolve("phone not connected to the ground station");
+    const done = this.writing.then(function () {
+      return ch.writeValueWithResponse ? ch.writeValueWithResponse(bytes) : ch.writeValue(bytes);
+    }).then(function () { return ""; }, function (e) { return String(e.message || e); });
+    this.writing = done;
+    return done;
+  };
+  // One command request. The relay holds it, signs it and retries it; the page does not resend.
+  GsLink.prototype.request = function (intent) {
+    return this.write(encodeIntent(this.Msg, intent));
+  };
+  // The location, when one is due (PhoneFix). Null when nothing was written.
+  GsLink.prototype.tick = function (nowMs) {
+    if (!this.connected() || !this.fix.due(nowMs)) return null;
+    return this.write(encodePhoneLocation(this.Msg, this.fix.take(nowMs)));
+  };
+  // The rocket-found unlock (channels.md, Commands): the relay signs it and hands back the signed bytes on
+  // the up characteristic, read once, and not on LoRa; the page writes them to the Tracker and resolves
+  // with the Tracker's one-byte answer. tracker is log_download.js's Tracker.
+  GsLink.prototype.unlockTo = function (tracker, intent) {
+    const ch = this.up;
+    if (!ch || !this.connected()) return Promise.reject(new Error("phone not connected to the ground station"));
+    const bytes = encodeIntent(this.Msg, intent);
+    const signed = this.writing.then(function () {
+      return ch.writeValueWithResponse ? ch.writeValueWithResponse(bytes) : ch.writeValue(bytes);
+    }).then(function () { return ch.readValue(); });
+    this.writing = signed.then(function () { return ""; }, function () { return ""; });
+    return signed.then(function (v) {
+      const dv = viewOf(v);
+      return tracker.unlock(Uint8Array.from(bytesOf(dv, 0, dv.byteLength)));
+    });
+  };
 
   // Downlink loss from seq gaps. Counts each new seq once; wraps at 16 bits.
   function LossCounter() {
@@ -115,7 +285,7 @@
   };
 
   // New vs repeat: rx_ok counts accepted packets at the GS, so an unchanged rx_ok is a keepalive
-  // repeat of the last packet (gs_envelope.hpp). Returns true for a new packet.
+  // repeat of the last packet (proto/gs_envelope.yaml). Returns true for a new packet.
   function RepeatFilter() { this.lastRxOk = null; }
   RepeatFilter.prototype.isNew = function (env) {
     if (env.packet.length === 0) return false;
@@ -126,7 +296,7 @@
 
   // ---- Page viewer ----
   // The page is a viewer and a sender. It keeps the selected view, the last tap, the Arm confirm
-  // step, the find options being chosen and its keepalive timer, and decides nothing: every line
+  // step and its keepalive timer, and decides nothing: every line
   // below is a field of the last packet, envelope or command report put into words. A tap becomes
   // one intent; the relay holds, signs and retries it, and the rocket decides. A view
   // changes only in selectView(), which the page calls from a tab tap, so the screen does not
@@ -150,24 +320,24 @@
   // One reason number arrives, the most severe by the rocket's rank. The page shows its text.
   const FAULT_REASON = { link_lost: "Link lost 60 s", guide_restarted: "Guide restarted", xiao_restarted: "XIAO restarted" };
   // fault_armed is shown only before launch (GO-NOGO); the rocket clears it at launch detection.
-  const BEFORE_LAUNCH = { boot: true, safe: true, armed_pad: true };
-  // A launch while safe flies these phases with the armed flag clear, and pyro stays locked out for
-  // that whole flight (David, 2026-11-16). The page says so beside the phase.
-  const IN_FLIGHT = { boost: true, coast: true, descent_drogue: true, descent_main: true };
-  const PHASE = {
+  const BEFORE_LAUNCH = { boot: true, safe: true, armed: true };
+  // A launch while safe flies these states with the armed flag clear, and pyro stays locked out for
+  // that whole flight (David, 2026-11-16). The page says so beside the state.
+  const IN_FLIGHT = { boost: true, descent: true };
+  // The one state list (proto/states.yaml), packet v5.
+  const STATE = {
     boot: { word: "STARTING", sub: "booting", tone: "idle", text: "starting up" },
     safe: { word: "SAFE", sub: "on pad, not armed", tone: "safe", text: "pad safe" },
-    armed_pad: { word: "ARMED", sub: "on pad", tone: "armed", text: "armed on pad" },
+    armed: { word: "ARMED", sub: "on pad", tone: "armed", text: "armed on pad" },
     boost: { word: "BOOST", sub: "in flight", tone: "flight", text: "boost" },
-    coast: { word: "COAST", sub: "in flight", tone: "flight", text: "coast" },
-    descent_drogue: { word: "DESCENT", sub: "under drogue", tone: "flight", text: "descent, drogue" },
-    descent_main: { word: "DESCENT", sub: "under main", tone: "flight", text: "descent, main" },
-    landed: { word: "LANDED", sub: "on the ground", tone: "landed", text: "landed" },
-    fault: { word: "FAULT", sub: "rocket reports a fault", tone: "fault", text: "fault" },
+    descent: { word: "DESCENT", sub: "in flight", tone: "flight", text: "descent" },
     retrieval: { word: "RETRIEVAL", sub: "landed, waiting to be found", tone: "landed", text: "retrieval" },
+    fault: { word: "FAULT", sub: "rocket reports a fault", tone: "fault", text: "fault" },
   };
   const RETRIEVAL_STEP = ["none", "latched", "find received", "Bluetooth on", "unlock pending"];
-  const EMATCH_STATE = ["idle", "enabled", "first held message received", "fired", "cancelled", "refused"];
+  // Display wording for the event codes (the generated event_code enum). A code this page does not know
+  // is shown by its number; none shows no row.
+  const EVENT = { launch: "Launch", apogee: "Apogee", landing: "Landing" };
   const CONT = ["open", "marginal", "ok", "unknown"];
   // Nav's summary (nav_quality) and the inputs its filter uses (nav_sensors bits), issue #507.
   const NAV_QUALITY = ["no estimate", "reduced accuracy", "good"];
@@ -180,36 +350,35 @@
     arm: { label: "Arm", doing: "arming" },
     disarm: { label: "Disarm", doing: "disarming" },
     ack_warning: { label: "Ack", doing: "acking" },
-    find: { label: "Find", doing: "sending find" },
+    find_ble: { label: "Turn on rocket Bluetooth", doing: "turning rocket Bluetooth on" },
+    find_beeper: { label: "Beep", doing: "asking for the beeper" },
     unlock: { label: "Unlock", doing: "unlocking" },
     sim_on: { label: "Sim on", doing: "turning sim on" },
     sim_off: { label: "Sim off", doing: "turning sim off" },
     sim_boost: { label: "Sim boost", doing: "sim boost" },
-    bench_pyro: { label: "Bench pyro", doing: "enabling bench pyro" },
-    ematch_enable: { label: "E-match test", doing: "enabling e-match test" },
-    fire_held: { label: "Fire held", doing: "holding" },
+    retrieval_profile: { label: "Retrieval profile", doing: "changing the retrieval profile" },
   };
+  // PLACEHOLDER: the retrieval profiles the control offers, by the number sent in the command's code.
+  // The set of profiles and their labels are an open item in tracker/flight.md; today the only profile
+  // is 0, the default (proto/topics/retrieval_profile.yaml). Replace this with the profile list from
+  // proto/ once flight's job settles it.
+  const PROFILES = [{ number: 0, label: "Default" }];
   // Each cmd_result put into words, with the next step for a refusal (a refusal's reason and
   // next step stay until a new command or a state change). The rocket decides; the page only reads it.
   const RESULT = {
     worked: { text: "worked" },
-    wrong_phase: { text: "refused, wrong phase", next: "The rocket does not take this command in its current phase." },
+    wrong_phase: { text: "refused, wrong state", next: "The rocket does not take this command in its current state." },
     replay: { text: "refused, old command number", next: "Tap again. The ground station signs the rocket's next number." },
     bad_signature: { text: "refused, bad signature", next: "The ground station and the rocket must be built with the same key file." },
     nogo: { text: "refused, a hard stop is active", next: "Clear the hard stop, then tap again." },
     warn_not_acked: { text: "refused, a warning is not acked", next: "Ack each warning, then tap again." },
     sim_rule: { text: "refused, sim rule", next: "Sim changes only at pad safe." },
-    fixture: { text: "refused, a channel does not read its fixture", next: "Check the bench fixtures, then tap again." },
-    ematch_setup: { text: "refused, e-match test setup", next: "One channel must read an e-match and every other channel its fixture." },
-    held_missed: { text: "refused, a held message was missed", next: "Hold again from the start." },
-    channel_locked: { text: "refused, channel locked out", next: "That channel is locked out." },
     busy: { text: "refused, rocket busy", next: "Tap again shortly." },
     not_applied: { text: "not applied", next: "Tap again." },
     moving: { text: "refused, the rocket is moving", next: "Hold the rocket still for 10 s, then tap again." },
-    wrong_path: { text: "refused, wrong path", next: "Unlock over Bluetooth or USB, not LoRa." },
-    no_beeper: { text: "refused, no beeper on this rocket", next: "Use the Bluetooth Find instead." },
+    wrong_path: { text: "refused, not valid on this path", next: "Unlock over Bluetooth or USB, not LoRa." },
+    no_beeper: { text: "refused, no beeper on this rocket", next: "Use Turn on rocket Bluetooth instead." },
   };
-  const FIND_OPTS = [["beeper", "Beeper"], ["ble", "Bluetooth"], ["wifi", "Wi-Fi"]];
   const ICON = {
     ok: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5l5 5L20 6.5" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     warn: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3L22.5 21h-21z" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round"/><path d="M12 10v5M12 17.6v.4" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/></svg>',
@@ -237,8 +406,11 @@
     return on.length ? on.map(function (n) { return "channel " + n; }).join(", ") : "none";
   }
 
-  function Viewer(Msg) {
+  // Opts (tests): timeZone and locale for the times shown; the phone's own when not given.
+  function Viewer(Msg, opts) {
     this.Msg = Msg;
+    this.timeZone = opts && opts.timeZone;
+    this.locale = opts && opts.locale;
     this.wire = Msg.TABLE.wire.find(function (l) { return l.name === "lora_packet"; });
     this.loss = new LossCounter();
     this.repeats = new RepeatFilter();
@@ -246,18 +418,18 @@
     this.lastTap = null; // { label, time, tap, status: confirm | cancelled | sending | sent | not_sent, error }
     this.confirmArm = false; // the confirm step before Arm
     this.confirmUnlock = false; // the confirm step before the rocket-found unlock (#308)
-    // Find options being chosen. Default beeper and Bluetooth: the 0.x retrieval walk-up and the
-    // Bluetooth log download and unlock; Wi-Fi download comes later (#331).
-    this.findOpts = { beeper: true, ble: true, wifi: false };
     this.keepalive = { lastMs: null, tap: null, error: "" };
     this.cmd = null; // last type 3 command report
     this.cmdAtMs = 0;
-    this.outcome = { key: "", phase: null }; // rocket phase when an outcome was first shown
+    this.outcome = { key: "", state: null }; // rocket state when an outcome was first shown
     this.ble = "idle"; // idle | connecting | connected | disconnected
     this.env = null; // last good envelope
     this.envAtMs = 0;
     this.fresh = false;
     this.pkt = null; // last decoded packet
+    this.last = null; // last type 4 report, the ground station's saved packet with its stamps
+    this.restored = false; // pkt is the ground station's packet from before its restart
+    this.tracker = false; // the page's own Bluetooth link to the Tracker is up
     this.err = "";
     this.unread = false; // the newest packet could not be read
   }
@@ -274,17 +446,13 @@
     if (VIEWS.indexOf(name) >= 0) this.view = name;
     return this.view;
   };
-  // A tap on a page button. Returns the intent to write ({ cmd, channel, code, find, tap }), or null
-  // when the tap only changes what the page shows (the Arm confirm step, a find option). tapByte is
+  // A tap on a page button. Returns the intent to write ({ cmd, channel, code, tap }), or null
+  // when the tap only changes what the page shows (the Arm confirm step). tapByte is
   // the page's own byte for this tap (1-255); the relay echoes it so the page can tell its own
   // refused tap from another phone's.
   Viewer.prototype.press = function (name, arg, timeText, tapByte) {
     const tap = { label: "", time: String(timeText), tap: tapByte, status: "sending", error: "" };
     let intent = null;
-    if (name === "find-opt") {
-      if (Object.prototype.hasOwnProperty.call(this.findOpts, arg)) this.findOpts[arg] = !this.findOpts[arg];
-      return null;
-    }
     this.confirmArm = false;
     this.confirmUnlock = false;
     if (name === "arm") {
@@ -300,10 +468,22 @@
     } else if (name === "disarm") {
       tap.label = "Disarm";
       intent = { cmd: "disarm" };
-    } else if (name === "find") {
-      const opts = this.findOpts;
-      tap.label = "Find (" + this.findText() + ")";
-      intent = { cmd: "find", find: FIND_OPTS.map(function (o) { return o[0]; }).filter(function (k) { return opts[k]; }) };
+    } else if (name === "find-ble") {
+      // Find is two commands, one per button (lora.md, Find), each its own hold at the relay.
+      tap.label = "Turn on rocket Bluetooth";
+      intent = { cmd: "find_ble" };
+    } else if (name === "find-beeper") {
+      tap.label = "Beep";
+      intent = { cmd: "find_beeper" };
+    } else if (name === "profile") {
+      // One retrieval-profile change per tap, the profile number in code (lora_uplink).
+      const prof = PROFILES.find(function (x) { return String(x.number) === String(arg); });
+      if (!prof) return null;
+      tap.label = "Retrieval profile " + prof.label;
+      intent = { cmd: "retrieval_profile", code: prof.number };
+    } else if (name === "sim-on" || name === "sim-off") {
+      tap.label = name === "sim-on" ? "Sim on" : "Sim off";
+      intent = { cmd: name === "sim-on" ? "sim_on" : "sim_off" };
     } else if (name === "unlock") {
       this.confirmUnlock = true;
       tap.label = "Unlock";
@@ -313,11 +493,11 @@
       tap.status = "cancelled";
     } else if (name === "unlock-confirm") {
       tap.label = "Confirm unlock";
-      // The find command turns rocket Bluetooth on. Until that bit is set, the page does not
-      // ask the relay to sign an unlock. This is the path check, not a copy of the core.
-      if (!this.bits("flags").ble_on) {
+      // The signed bytes go to the Tracker over the page's own Bluetooth link, so without that link
+      // the page does not ask the relay to sign one. The Tracker and flight judge the unlock.
+      if (!this.tracker) {
         tap.status = "not_sent";
-        tap.error = "send find with Bluetooth first";
+        tap.error = "connect to the Tracker on the Bench tab first";
       } else {
         // via tells the page to read the signed bytes back and write them to the rocket.
         // The relay does not put this command on LoRa.
@@ -355,11 +535,6 @@
     this.lastTap.status = err ? "not_sent" : "sent";
     this.lastTap.error = err || "";
   };
-  Viewer.prototype.findText = function () {
-    const opts = this.findOpts;
-    const on = FIND_OPTS.filter(function (o) { return opts[o[0]]; }).map(function (o) { return o[1].toLowerCase(); });
-    return on.length ? on.join(", ") : "all off";
-  };
   // The keepalive timer (PG-3). True when the page should write a keepalive now: armed on
   // the pad, Bluetooth up, the page in the foreground, no command held at the relay, and 20 s since
   // the last one. The first period starts when the page first sees the rocket armed, so a reload
@@ -367,7 +542,7 @@
   // keepalive goes at once.
   Viewer.prototype.keepaliveDue = function (nowMs, visible) {
     const k = this.keepalive;
-    if (this.rocketState().phase !== "armed_pad" || this.ble !== "connected") {
+    if (this.rocketState().state !== "armed" || this.ble !== "connected") {
       k.lastMs = null;
       return false;
     }
@@ -386,8 +561,13 @@
   };
   Viewer.prototype.keepaliveSent = function (err) { this.keepalive.error = err || ""; };
   Viewer.prototype.setBle = function (s) { this.ble = s; };
+  Viewer.prototype.setTracker = function (up) { this.tracker = !!up; };
   Viewer.prototype.onEnvelope = function (env, nowMs) {
     this.err = "";
+    if (env.last) {
+      this.onLast(env.last);
+      return;
+    }
     if (env.command) {
       this.cmd = env.command;
       this.cmdAtMs = nowMs;
@@ -404,6 +584,7 @@
     if (!this.fresh) return; // keepalive repeat: link numbers move, the packet does not
     try {
       this.pkt = this.Msg.decodeWire("lora_packet", env.packet);
+      this.restored = false;
       this.unread = false;
       this.loss.add(this.pkt.seq);
       if (!this.isGo()) this.confirmArm = false; // the confirm step belongs to the GO view
@@ -414,13 +595,51 @@
       this.err = "packet not read: " + String(e.message || e);
     }
   };
+  // Type 4. After a ground station restart its saved packet is shown, marked from before restart,
+  // until a new packet comes (GS.md, Last known packet). A packet this page has heard live since is
+  // newer, so a report that is not from before restart only refreshes the stamps.
+  Viewer.prototype.onLast = function (last) {
+    this.last = last;
+    if (!last.fromBeforeRestart) {
+      this.restored = false;
+      return;
+    }
+    try {
+      this.pkt = this.Msg.decodeWire("lora_packet", last.packet);
+      this.restored = true;
+      this.unread = false;
+    } catch (e) {
+      this.err = "saved packet not read: " + String(e.message || e);
+    }
+  };
+  // A phone clock time in the phone's own time zone, labelled, with the date when it is not today
+  // (WEB.md, Time). For example "3:42 PM CST" or "Nov 20, 3:42 PM CST".
+  Viewer.prototype.localTime = function (ms, nowMs) {
+    const day = { year: "numeric", month: "numeric", day: "numeric", timeZone: this.timeZone };
+    const same = new Intl.DateTimeFormat(this.locale, day).format(ms) === new Intl.DateTimeFormat(this.locale, day).format(nowMs);
+    const opts = { hour: "numeric", minute: "2-digit", timeZoneName: "short", timeZone: this.timeZone };
+    if (!same) {
+      opts.month = "short";
+      opts.day = "numeric";
+    }
+    return new Intl.DateTimeFormat(this.locale, opts).format(ms);
+  };
+  // When the saved packet was heard, and when the last packet with a good fix was heard, for example
+  // "last heard 3:42 PM CST, last good fix heard 3:41 PM CST". Only the heard time when no packet with
+  // a good fix has been heard; "time not known" when the ground station had no phone time then.
+  Viewer.prototype.heardText = function (nowMs) {
+    const l = this.last;
+    if (!l) return "";
+    const when = function (ms, v) { return ms === null ? "time not known" : v.localTime(ms, nowMs); };
+    return "last heard " + when(l.arrivalMs, this) + (l.goodFixHeard ? ", last good fix heard " + when(l.goodFixMs, this) : "");
+  };
   // An outcome is shown until a new command or a state change. The page notes the rocket
-  // phase when it first sees each outcome; a later packet in another phase ends the display.
+  // state when it first sees each outcome; a later packet in another state ends the display.
   Viewer.prototype.noteOutcome = function () {
     const c = this.cmd;
     if (!c || (c.state !== "echoed" && c.state !== "no_reply")) return;
-    const key = [c.state, c.cmd, c.seq, c.code, c.find, c.result, c.tap].join(",");
-    if (key !== this.outcome.key) this.outcome = { key: key, phase: this.rocketState().phase };
+    const key = [c.state, c.cmd, c.cmdNumber, c.code, c.result, c.tap].join(",");
+    if (key !== this.outcome.key) this.outcome = { key: key, state: this.rocketState().state };
   };
   Viewer.prototype.cmdName = function (value) {
     return this.Msg.enumName(this.Msg.fieldOf("lora_uplink", "cmd"), value);
@@ -429,20 +648,17 @@
     const name = this.cmdName(c.cmd);
     const known = CMD[name];
     if (!known) return { label: "Command " + c.cmd, doing: "sending command " + c.cmd };
-    if (name === "find") {
-      const bits = this.Msg.bitNames(this.Msg.fieldOf("lora_uplink", "find"), c.find);
-      const opts = FIND_OPTS.filter(function (o) { return bits.indexOf(o[0]) >= 0; }).map(function (o) { return o[1].toLowerCase(); });
-      const what = opts.length ? opts.join(", ") : "all off";
-      return { label: "Find (" + what + ")", doing: "sending find (" + what + ")" };
-    }
     if (name === "ack_warning") return { label: "Ack code 0x" + c.code.toString(16).padStart(4, "0"), doing: "acking" };
-    if (name === "ematch_enable" || name === "fire_held") return { label: known.label + " channel " + c.channel, doing: known.doing };
+    if (name === "retrieval_profile") {
+      const prof = PROFILES.find(function (x) { return x.number === c.code; });
+      return { label: "Retrieval profile " + (prof ? prof.label : "number " + c.code), doing: known.doing };
+    }
     return known;
   };
   // The command in flight and its outcome, from the relay's type 3 report. Null
   // when there is nothing to show: no report, Bluetooth down, idle, a keepalive (a keepalive the
   // rocket does not echo is silent; its line is on the armed pad view), or an outcome whose
-  // phase has since changed.
+  // state has since changed.
   Viewer.prototype.command = function (nowMs) {
     const c = this.cmd;
     if (!c || this.ble !== "connected" || c.state === "idle") return null;
@@ -452,7 +668,7 @@
     if (c.state === "holding") {
       return { kind: "holding", doing: lbl.doing, text: lbl.label + ": sent to the ground station, waiting for the rocket, " + ageText(age) };
     }
-    if (this.outcome.phase !== this.rocketState().phase) return null;
+    if (this.outcome.state !== this.rocketState().state) return null;
     if (c.state === "no_reply") {
       return { kind: "no_reply", text: lbl.label + ": no reply from the rocket", next: "Check the link, then tap again." };
     }
@@ -461,10 +677,12 @@
     const r = RESULT[name] || { text: "outcome " + c.result + " (not known to this page)" };
     return { kind: name === "worked" ? "worked" : "refused", text: lbl.label + " " + r.text, next: r.next || "" };
   };
-  // A tap of this page's that the relay did not send because another command was held.
+  // A tap of this page's that the relay did not send: busy (another command was held) or invalid (a
+  // command or field the relay does not send). Null when the latest refusal is not this page's tap.
   Viewer.prototype.refusedMine = function () {
     const c = this.cmd;
-    return !!c && this.ble === "connected" && c.refused && !!this.lastTap && this.lastTap.status === "sent" && c.refusedTap === this.lastTap.tap;
+    const mine = !!c && this.ble === "connected" && c.refused !== "none" && !!this.lastTap && this.lastTap.status === "sent" && c.refusedTap === this.lastTap.tap;
+    return mine ? c.refused : null;
   };
   // Age of the last packet now: its age at the ground station plus the time since that report.
   Viewer.prototype.ageS = function (nowMs) {
@@ -476,22 +694,23 @@
     const bleUp = this.ble === "connected";
     const stale = age === null || age > STALE_AFTER_S;
     const weak = !!this.env && (this.env.snrDb < WEAK_SNR_DB || this.env.rssiDbm < WEAK_RSSI_DBM);
-    const level = !bleUp || stale || this.unread ? "lost" : weak ? "weak" : "healthy";
-    const packet = age === null ? "no packet yet" : (level === "lost" ? "last packet " : "packet ") + ageText(age) + " ago";
+    const level = !bleUp || stale || this.unread || this.restored ? "lost" : weak ? "weak" : "healthy";
+    let packet = age === null ? "no packet yet" : (level === "lost" ? "last packet " : "packet ") + ageText(age) + " ago";
+    if (this.restored) packet = "no packet since the ground station restarted";
     const text = "Link " + level + (bleUp ? "" : " · phone not connected") +
       (this.unread ? " · packet not readable, see Link" : "") + " · " + packet;
-    return { age: age, stale: stale || this.unread, weak: weak, bleUp: bleUp, level: level, text: text };
+    return { age: age, stale: stale || this.unread || this.restored, weak: weak, bleUp: bleUp, level: level, text: text };
   };
   // Rocket state as best known. armedText is the GO view wording.
   Viewer.prototype.rocketState = function () {
-    if (!this.pkt) return { word: "NO DATA", sub: "no packet yet", tone: "idle", text: "unknown", phase: null };
-    const name = this.Msg.enumName(this.field("phase"), this.pkt.phase);
-    const ph = PHASE[name] || { word: "PHASE " + this.pkt.phase, sub: "unknown to this page", tone: "idle", text: "phase " + this.pkt.phase };
+    if (!this.pkt) return { word: "NO DATA", sub: "no packet yet", tone: "idle", text: "unknown", state: null };
+    const name = this.Msg.enumName(this.field("state"), this.pkt.state);
+    const ph = STATE[name] || { word: "STATE " + this.pkt.state, sub: "unknown to this page", tone: "idle", text: "state " + this.pkt.state };
     const fl = this.bits("flags");
     let sub = ph.sub;
     let text = ph.text;
-    if (name === "armed_pad") {
-      if (fl.sim) sub = fl.bench_pyro ? "sim, pyro LIVE on bench" : "sim, pyro locked out";
+    if (name === "armed") {
+      if (fl.sim) sub = "sim, pyro locked out";
       text = fl.sim ? "armed (" + sub + ")" : "armed on pad";
     } else if (fl.sim) {
       sub += ", sim";
@@ -506,22 +725,17 @@
     if (c && this.ble === "connected" && c.state === "holding" && this.cmdName(c.cmd) !== "keepalive") {
       text += " (" + this.cmdLabel(c).doing + ")";
     }
-    return { word: ph.word, sub: sub, tone: ph.tone, text: text, phase: name };
+    return { word: ph.word, sub: sub, tone: ph.tone, text: text, state: name };
   };
   Viewer.prototype.banners = function () {
     const fl = this.bits("flags");
-    if (fl.ematch_test) {
-      const ch = this.pkt.ematch & 7;
-      return [{ kind: "ematch", text: "LIVE E-MATCH TEST, channel " + (ch || "?") }];
-    }
-    if (fl.sim && fl.bench_pyro) return [{ kind: "bench", text: "SIM, BENCH PYRO LIVE" }];
     if (fl.sim) return [{ kind: "sim", text: "SIM" }];
     return [];
   };
   // fault_armed: the rocket stays armed and advises a disarm. An ack clears the banner, not the fault.
   Viewer.prototype.faultArmed = function () {
     const bit = this.field("warn").bits.fault_armed;
-    const on = !!this.pkt && !!((this.pkt.warn >> bit) & 1) && !!BEFORE_LAUNCH[this.rocketState().phase];
+    const on = !!this.pkt && !!((this.pkt.warn >> bit) & 1) && !!BEFORE_LAUNCH[this.rocketState().state];
     let reason = "";
     if (on) {
       const f = this.field("fault_armed_reason");
@@ -558,7 +772,8 @@
     const ln = this.linkState(nowMs);
     const stale = !!this.pkt && (ln.stale || !ln.bleUp);
     const icon = stale ? "clock" : st.tone === "safe" || st.tone === "landed" ? "ok" : st.tone === "idle" ? "clock" : "warn";
-    const lost = stale ? '<div class="lastknown">last known' + (ln.age === null ? "" : ", " + esc(ageText(ln.age)) + " ago") + "</div>" : "";
+    let lost = stale ? '<div class="lastknown">last known' + (ln.age === null || this.restored ? "" : ", " + esc(ageText(ln.age)) + " ago") + "</div>" : "";
+    if (this.restored) lost += '<div class="restored">from before restart · ' + esc(this.heardText(nowMs)) + "</div>";
     return '<div class="pin t-' + st.tone + (stale ? " stale" : "") + '"><div class="state">' + ICON[icon] +
       '<span class="word">' + esc(st.word) + '</span><span class="sub">' + esc(st.sub) + "</span></div>" + lost + this.commandHtml(nowMs) +
       '<div class="linkline l-' + ln.level + '">' + ICON[ln.level === "healthy" ? "ok" : ln.level === "weak" ? "warn" : "stop"] +
@@ -570,9 +785,13 @@
     const icon = { holding: "clock", worked: "ok", refused: "stop", no_reply: "stop" };
     let out = cm ? '<div class="cmdline c-' + cm.kind + '" role="status">' + ICON[icon[cm.kind]] + "<span>" + esc(cm.text) +
       (cm.next ? '<span class="next">' + esc(cm.next) + "</span>" : "") + "</span></div>" : "";
-    if (this.refusedMine()) {
+    const why = this.refusedMine();
+    if (why === "busy") {
       out += '<div class="cmdline c-refused" role="status">' + ICON.stop + "<span>" + esc(this.lastTap.label) +
         ' not sent: another command was in flight.<span class="next">Not applied, tap again.</span></span></div>';
+    } else if (why) {
+      out += '<div class="cmdline c-refused" role="status">' + ICON.stop + "<span>" + esc(this.lastTap.label) +
+        ' not sent: the ground station does not send this command.<span class="next">Update the page or the ground station so they match.</span></span></div>';
     }
     return out;
   };
@@ -595,7 +814,7 @@
   };
   // The GO view is what the Pad tab shows before arming (David, 2026-11-15).
   Viewer.prototype.isGo = function () {
-    const ph = this.rocketState().phase;
+    const ph = this.rocketState().state;
     return ph === null || ph === "boot" || ph === "safe";
   };
   Viewer.prototype.lastTapHtml = function () {
@@ -630,9 +849,26 @@
     const kind = fix === "fix_3d" ? "3D fix" : fix === "fix_2d" ? "2D fix" : "no fix";
     return kind + ", " + p.num_sv + " satellites";
   };
+  // Values the packet sends when the health board has not published (proto/lora_packet.yaml): shown as no data.
+  const NO_VBAT = 0;
+  const NO_HEALTH = 0xff;
+  const NO_GUIDE_AGE = 0xffff;
   Viewer.prototype.battText = function () {
+    if (this.pkt.vbat_dv === NO_VBAT) return "no data";
     const low = Object.keys(this.bits("batt"));
     return (this.pkt.vbat_dv / 10).toFixed(1) + " V" + (low.length ? ", " + low.join(", ").replace(/_/g, " ") : "");
+  };
+  // The GPS height is a fix's, or the last fix's while fix_stale; otherwise the packet sends 0, which is no data.
+  Viewer.prototype.gpsHeightText = function () {
+    const p = this.pkt;
+    const fix = this.Msg.enumName(this.field("fix_type"), p.fix_type);
+    if (fix === "none" && !this.bits("flags").fix_stale) return "no data";
+    return (p.h_msl_cm / 100).toFixed(0) + " m above sea level";
+  };
+  // The position row label: a stale position (flags fix_stale) is the last known one.
+  Viewer.prototype.posLabel = function (fl) {
+    if (fl.fix_stale) return "Last position (last known, stale)";
+    return fl.gps_valid ? "Position" : "Last position (not current)";
   };
   Viewer.prototype.posText = function () {
     const p = this.pkt;
@@ -660,9 +896,9 @@
       const w = this.warnings();
       const none = '<div class="item none"><span class="name">' + (p ? "none" : "unknown, no packet yet") + "</span></div>";
       return old + card("2. Rocket",
-        row("Phase", st.text) +
+        row("State", st.text) +
         row("Retrieval latch", p ? (fl.retrieval_latch ? "ON" : "off") : "unknown", fl.retrieval_latch ? "warn" : "") +
-        row("Sim mode", p ? (fl.sim ? (fl.bench_pyro ? "ON, bench pyro LIVE" : "ON") : "off") : "unknown", fl.sim ? "warn" : "")) +
+        row("Sim mode", p ? (fl.sim ? "ON" : "off") : "unknown", fl.sim ? "warn" : "")) +
         card("3. Hard stops", "", p ? w.hard.length : undefined) +
         (w.hard.map(function (h) {
           return '<div class="item stop">' + ICON.stop + '<span class="name">' + esc(h.name) + '</span><span class="tag">blocks arming</span></div>';
@@ -683,7 +919,7 @@
           fl.ready_to_arm ? "The rocket reports an Arm sent now would work." : "The rocket reports an Arm sent now would be refused.") + "</p>" +
         this.armHtml(p, fl) + this.lastTapHtml();
     }
-    if (st.phase === "armed_pad") {
+    if (st.state === "armed") {
       const pos = this.posText();
       const fa = this.faultArmed();
       const fault = !fa.on ? "" : card("Fault while armed", "") + (fa.acked ?
@@ -693,8 +929,8 @@
         '<p class="note">Disarm advised. The rocket stays armed until it is told to disarm.</p>';
       return old + fault + card("Rocket",
         row("State", st.text) + row("Altitude", p.alt_agl_m.toFixed(0) + " m above ground") +
-        row("GPS", this.gpsText(), fl.gps_valid ? "ok" : "warn") + row("Battery", this.battText(), p.batt ? "warn" : "ok") +
-        row("Position", pos ? pos.replace(",", ", ") : "no fix seen yet")) +
+        row("GPS", this.gpsText(), fl.gps_valid ? "ok" : "warn") + row("Battery", this.battText(), p.vbat_dv === NO_VBAT ? "" : p.batt ? "warn" : "ok") +
+        row(this.posLabel(fl), pos ? pos.replace(",", ", ") : "no fix seen yet", pos && fl.fix_stale ? "warn" : "")) +
         card("Radio", row("Rocket listens", p.next_rx_ds === 65535 ? "none scheduled" : (p.next_rx_ds / 10).toFixed(1) + " s after each packet") +
           row("Keepalive", this.keepaliveText(nowMs), this.keepalive.error ? "warn" : "")) +
         '<button type="button" class="big" data-press="disarm">Disarm</button>' + this.lastTapHtml();
@@ -712,6 +948,13 @@
       none ? "stop" : q === 1 ? "warn" : "ok") +
       row("Highest so far", p.peak_alt_m > 0 ? p.peak_alt_m.toFixed(0) + " m above ground" : "not launched");
   };
+  // The latest event (launch, apogee, landing), from the event block. The age is the packet's own, as of the
+  // moment the rocket built it. No row while the event is none.
+  Viewer.prototype.eventRow = function (p) {
+    const name = this.Msg.enumName(this.field("event"), p.event);
+    if (name === "none") return "";
+    return row("Last event", (EVENT[name] || "event " + p.event) + ", " + ageText(p.event_age_ds / 10) + " before this packet");
+  };
   Viewer.prototype.flightHtml = function () {
     const p = this.pkt;
     if (!p) return card("Flight", row("Rocket", "no packet yet"));
@@ -720,45 +963,55 @@
     const pos = this.posText();
     const up = -p.vz_n_mps;
     const faults = Object.keys(this.bits("health"));
+    const noHealth = p.health === NO_HEALTH;
     const step = RETRIEVAL_STEP[(p.flags >> 11) & 7] || "step " + ((p.flags >> 11) & 7);
     const cont = [1, 2, 3, 4].map(function (n) { return n + " " + CONT[(p.pyro_cont >> (2 * n - 2)) & 3]; }).join(", ");
     let pin = '<div class="row"><span class="k">Position</span><span class="v">no fix seen yet</span></div>';
     if (pos) {
-      pin = row(fl.gps_valid ? "Position" : "Last position (not current)", pos.replace(",", ", "), fl.gps_valid ? "ok" : "warn") +
+      pin = row(this.posLabel(fl), pos.replace(",", ", "), fl.gps_valid ? "ok" : "warn") +
         '<div class="links"><a class="btn" href="geo:' + pos + "?q=" + encodeURIComponent(pos + " (HT-G4)") + '">Open in Maps</a>' +
         '<a class="btn" href="https://maps.google.com/?q=' + encodeURIComponent(pos) + '">Google Maps</a></div>';
     }
     return card("Flight",
-      row("Phase", st.text) +
+      row("State", st.text) +
       row("Altitude", p.nav_quality === 0 ? "no estimate" : p.alt_agl_m.toFixed(0) + " m above ground") +
       row("Vertical speed", p.nav_quality === 0 ? "no estimate" : Math.abs(up).toFixed(1) + " m/s " + (up >= 0 ? "up" : "down")) +
       this.navRows(p) +
-      row("Height (GPS)", (p.h_msl_cm / 100).toFixed(0) + " m above sea level")) +
+      this.eventRow(p) +
+      row("Height (GPS)", this.gpsHeightText())) +
       card("Position", pin + row("GPS", this.gpsText(), fl.gps_valid ? "ok" : "warn")) +
       card("Retrieval",
         row("Retrieval latch", fl.retrieval_latch ? "ON" : "off") + row("Step", step) +
-        row("Rocket Bluetooth", fl.ble_on ? "ON" : "off")) + this.findHtml(st, fl) +
+        row("Rocket Bluetooth", fl.ble_on ? "ON" : "off")) + this.findHtml(st, fl) + this.profileHtml(st) +
       card("Health",
-        row("Sensor faults", faults.length ? faults.join(", ").replace(/_/g, " ") : "none", faults.length ? "stop" : "ok") +
-        row("Battery", this.battText(), p.batt ? "warn" : "ok") +
-        row("Guide data", fl.guide_stale ? "stale, " + (p.guide_age_ds / 10).toFixed(1) + " s old" : "current", fl.guide_stale ? "warn" : "ok") +
+        row("Sensor faults", noHealth ? "no data" : faults.length ? faults.join(", ").replace(/_/g, " ") : "none", noHealth ? "" : faults.length ? "stop" : "ok") +
+        row("Battery", this.battText(), p.vbat_dv === NO_VBAT ? "" : p.batt ? "warn" : "ok") +
+        row("Guide data", fl.guide_stale ? "stale, " + (p.guide_age_ds === NO_GUIDE_AGE ? "age unknown" : (p.guide_age_ds / 10).toFixed(1) + " s old") : "current", fl.guide_stale ? "warn" : "ok") +
         (fl.altimeter_only ? row("Mode", "altimeter only", "warn") : "") +
         (fl.warm_restart ? row("Restart", "restarted in flight", "warn") : "")) +
       card("Pyro",
         row("Fired", chList(p.pyro_fired)) + row("Continuity", cont) + row("Locked out", chList(p.pyro_locked)));
   };
-  // The find command: one command that turns each of the beeper, Bluetooth and Wi-Fi on or
-  // off. Shown in retrieval, where the rocket takes it. Each option says ON or off in words.
+  // Find: two commands, one button each, each with its own answer (lora.md, Find). Shown in retrieval,
+  // where the rocket takes them. Beep stays on a rocket with no beeper; the rocket answers "no beeper".
   Viewer.prototype.findHtml = function (st, fl) {
-    if (st.phase !== "retrieval" && !fl.retrieval_latch) return "";
-    const opts = this.findOpts;
-    return card("Find", "") + '<div class="btns opts">' + FIND_OPTS.map(function (o) {
-      const on = opts[o[0]];
-      return '<button type="button" class="opt' + (on ? " on" : "") + '" data-press="find-opt" data-arg="' + o[0] +
-        '" aria-pressed="' + on + '">' + (on ? ICON.ok : "") + esc(o[1]) + ": " + (on ? "ON" : "off") + "</button>";
-    }).join("") + "</div>" +
-      '<button type="button" class="big" data-press="find">Send find (' + esc(this.findText()) + ")</button>" +
+    if (st.state !== "retrieval" && !fl.retrieval_latch) return "";
+    return card("Find", "") +
+      '<button type="button" class="big" data-press="find-ble">Turn on rocket Bluetooth</button>' +
+      '<p class="note">Then connect to the Tracker from the Bench tab within a minute. Its Bluetooth goes off again when idle; tap again to restart it.</p>' +
+      '<button type="button" class="big" data-press="find-beeper">Beep</button>' +
       this.unlockHtml() + this.lastTapHtml();
+  };
+  // The retrieval-profile change: in flight it applies at landing, in Retrieval at once (flight.md,
+  // Commands). One button per profile, one command per tap; the rocket judges it.
+  const PROFILE_STATES = { boost: true, descent: true, retrieval: true };
+  Viewer.prototype.profileHtml = function (st) {
+    if (!PROFILE_STATES[st.state]) return "";
+    return card("Retrieval profile", "") +
+      '<p class="note">' + (st.state === "retrieval" ? "Changes how the rocket beacons now." : "Changes how the rocket beacons after landing.") + "</p>" +
+      PROFILES.map(function (x) {
+        return '<button type="button" class="big" data-press="profile" data-arg="' + x.number + '">Use profile: ' + esc(x.label) + "</button>";
+      }).join("") + (st.state === "retrieval" ? "" : this.lastTapHtml());
   };
   // Rocket found, unlock (#308). The first tap asks for a confirm. Confirm is the only tap that
   // returns an intent, and that intent is marked rocket-ble so the page does not leave it on LoRa.
@@ -771,19 +1024,11 @@
   };
   Viewer.prototype.benchHtml = function () {
     const p = this.pkt;
-    if (!p) return card("Sim and bench pyro", row("Rocket", "no packet yet"));
+    if (!p) return card("Sim", row("Rocket", "no packet yet"));
     const fl = this.bits("flags");
-    const ch = p.ematch & 7;
-    const es = (p.ematch >> 3) & 7;
-    const value = es === 3 ? (p.ematch_value / 10).toFixed(1) + " A measured" :
-      es === 1 || es === 2 ? p.ematch_value + " of 2 held messages" : "none";
-    return card("Sim and bench pyro",
-      row("Sim mode", fl.sim ? "ON" : "off", fl.sim ? "warn" : "") +
-      row("Bench pyro", fl.bench_pyro ? "LIVE" : "off", fl.bench_pyro ? "warn" : "") +
-      row("Fixture read on", chList(p.pyro_fixture)) + row("Locked out", chList(p.pyro_locked))) +
-      card("Live e-match test",
-        row("Test", fl.ematch_test ? "RUNNING" : "off", fl.ematch_test ? "warn" : "") +
-        row("Channel", ch ? String(ch) : "none") + row("State", EMATCH_STATE[es] || "state " + es) + row("Progress", value));
+    return card("Sim", row("Sim mode", fl.sim ? "ON" : "off", fl.sim ? "warn" : "") + row("Locked out", chList(p.pyro_locked))) +
+      '<div class="btns"><button type="button" data-press="sim-on">Sim on</button><button type="button" data-press="sim-off">Sim off</button></div>' +
+      '<p class="note">The rocket takes sim on and off only at pad safe.</p>' + this.lastTapHtml();
   };
   Viewer.prototype.pktHtml = function () {
     const p = this.pkt;
@@ -827,7 +1072,8 @@
     };
   };
 
-  const GsEnvelope = { parse, encodeIntent, LossCounter, RepeatFilter, Viewer, VIEWS, STALE_AFTER_S, TYPE_RAW_LORA, TYPE_COMMAND, KEEPALIVE_MS };
+  const GsEnvelope = { parse, encodeIntent, encodePhoneTime, encodePhoneLocation, PhoneFix, GsLink, LossCounter, RepeatFilter, Viewer,
+    VIEWS, PROFILES, STALE_AFTER_S, TYPE_RAW_LORA, TYPE_COMMAND, TYPE_LAST, KEEPALIVE_MS, LOCATION_EVERY_MS, LOCATION_FRESH_MS };
   if (typeof module !== "undefined" && module.exports) module.exports = GsEnvelope;
   if (typeof globalThis !== "undefined") globalThis.GsEnvelope = GsEnvelope;
 })();
