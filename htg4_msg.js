@@ -4,15 +4,17 @@
 "use strict";
 const TABLE = {
  "current": {
-  "baro_health": 1,
+  "baro_health": 2,
   "baro_sample": 1,
   "ble_command_outcome": 1,
   "ble_log_request": 1,
-  "ble_state": 1,
+  "ble_state": 2,
+  "boot_restore": 1,
   "fire_request": 1,
+  "flight_health": 1,
   "flight_state": 1,
   "flush_request": 1,
-  "gps_health": 1,
+  "gps_health": 2,
   "gps_pvt": 2,
   "gps_raw": 1,
   "gps_week": 1,
@@ -20,44 +22,52 @@ const TABLE = {
   "gs_packet": 1,
   "gs_phone_clock": 1,
   "gs_phone_fix": 1,
-  "gs_report": 1,
-  "gs_request": 1,
+  "gs_report": 2,
+  "gs_request": 2,
   "gs_rx_counts": 1,
   "gs_signed_unlock": 1,
   "gs_unlock_read": 1,
   "gs_uplink": 1,
   "gs_uplink_sent": 1,
-  "guide_command": 1,
-  "health_board": 3,
+  "guide_command": 2,
+  "guide_command_outcome": 1,
+  "health_board": 4,
+  "health_command_outcome": 1,
   "highg_sample": 1,
   "imu_sample": 1,
   "last_fix": 1,
   "led_request": 1,
+  "link_facts": 2,
   "link_stats": 1,
   "log_density": 1,
-  "log_recovery": 3,
-  "logger_health": 2,
+  "log_recovery": 4,
+  "logger_health": 3,
+  "lora_health": 1,
   "nav_correction": 1,
   "nav_state": 1,
   "park_flush": 1,
   "power_level": 1,
+  "pyro_cont": 1,
   "pyro_status": 2,
-  "reported_state": 3,
+  "qwiic_request": 1,
+  "reported_state": 5,
   "retrieval_profile": 1,
   "retrieval_wake": 1,
+  "supervisor_health": 1,
   "time_model": 1,
   "trk_accel": 1,
   "trk_baro": 2,
-  "trk_command": 2,
+  "trk_command": 3,
   "trk_command_counter": 1,
-  "trk_command_outcome": 1,
+  "trk_command_outcome": 3,
   "trk_command_reply": 1,
-  "trk_command_restore": 2,
+  "trk_command_restore": 3,
   "trk_decision": 1,
   "trk_event": 1,
   "trk_last_command": 1,
   "trk_nav": 1,
-  "trk_restart": 2,
+  "trk_power": 2,
+  "trk_restart": 3,
   "trk_unlock_request": 1,
   "usb_log_request": 1,
   "usb_unlock_request": 1
@@ -71,6 +81,276 @@ const TABLE = {
     "landing": 3,
     "launch": 1,
     "none": 0
+   }
+  },
+  "health_class": {
+   "doc": "What an active item does to Arm in one mission list (health.md, One definition): show is shown only; ack needs the user's ack before Arm; block blocks Arm and takes no ack.",
+   "type": "u8",
+   "values": {
+    "ack": 1,
+    "block": 2,
+    "show": 0
+   }
+  },
+  "health_item": {
+   "attrs": {
+    "guide": {
+     "default": "block",
+     "enum": "health_class"
+    },
+    "level": {
+     "default": "faulted",
+     "enum": "health_level"
+    },
+    "no_guide": {
+     "default": "block",
+     "enum": "health_class"
+    }
+   },
+   "doc": "One health item: source (high nibble) and reason (low nibble), severity ordered inside each source by band (see the file head). The table gives each its level and its class with no Guide and with a Guide (health.md, the table under Two lists, by mission). An unknown item reads as faulted and blocks, so a newer reason never lets Arm through on an older reader.",
+   "table": {
+    "baro_faulted": {
+     "guide": "ack",
+     "level": "faulted",
+     "no_guide": "ack"
+    },
+    "baro_never_sampled": {
+     "guide": "ack",
+     "level": "faulted",
+     "no_guide": "ack"
+    },
+    "baro_not_reported": {
+     "guide": "ack",
+     "level": "not_reported",
+     "no_guide": "ack"
+    },
+    "baro_stale": {
+     "guide": "show",
+     "level": "degraded",
+     "no_guide": "show"
+    },
+    "ble_advertising": {
+     "guide": "show",
+     "level": "ok",
+     "no_guide": "show"
+    },
+    "ble_connected": {
+     "guide": "show",
+     "level": "ok",
+     "no_guide": "show"
+    },
+    "ble_not_reported": {
+     "guide": "show",
+     "level": "not_reported",
+     "no_guide": "show"
+    },
+    "ble_off": {
+     "guide": "show",
+     "level": "ok",
+     "no_guide": "show"
+    },
+    "flight_fault_armed_guide_restarted": {
+     "guide": "ack",
+     "level": "faulted",
+     "no_guide": "ack"
+    },
+    "flight_fault_armed_link_lost": {
+     "guide": "ack",
+     "level": "faulted",
+     "no_guide": "ack"
+    },
+    "flight_fault_armed_xiao_restarted": {
+     "guide": "ack",
+     "level": "faulted",
+     "no_guide": "ack"
+    },
+    "flight_not_reported": {
+     "guide": "ack",
+     "level": "not_reported",
+     "no_guide": "ack"
+    },
+    "gps_no_3d_fix": {
+     "guide": "block",
+     "level": "faulted",
+     "no_guide": "block"
+    },
+    "gps_not_reported": {
+     "guide": "block",
+     "level": "not_reported",
+     "no_guide": "block"
+    },
+    "gps_poor_fix": {
+     "guide": "ack",
+     "level": "degraded",
+     "no_guide": "ack"
+    },
+    "gps_receiver_faulted": {
+     "guide": "block",
+     "level": "faulted",
+     "no_guide": "block"
+    },
+    "link_down": {
+     "guide": "block",
+     "level": "faulted",
+     "no_guide": "show"
+    },
+    "link_guide_degraded": {
+     "guide": "show",
+     "level": "degraded",
+     "no_guide": "show"
+    },
+    "link_guide_faulted": {
+     "guide": "show",
+     "level": "faulted",
+     "no_guide": "show"
+    },
+    "link_not_reported": {
+     "guide": "block",
+     "level": "not_reported",
+     "no_guide": "show"
+    },
+    "logger_flash_faulted": {
+     "guide": "block",
+     "level": "faulted",
+     "no_guide": "block"
+    },
+    "logger_no_log_open": {
+     "guide": "block",
+     "level": "faulted",
+     "no_guide": "block"
+    },
+    "logger_not_reported": {
+     "guide": "block",
+     "level": "not_reported",
+     "no_guide": "block"
+    },
+    "logger_room_below_full_rate": {
+     "guide": "ack",
+     "level": "degraded",
+     "no_guide": "ack"
+    },
+    "logger_room_short": {
+     "guide": "ack",
+     "level": "degraded",
+     "no_guide": "ack"
+    },
+    "lora_not_reported": {
+     "guide": "block",
+     "level": "not_reported",
+     "no_guide": "block"
+    },
+    "lora_radio_faulted": {
+     "guide": "block",
+     "level": "faulted",
+     "no_guide": "block"
+    },
+    "lora_send_failing": {
+     "guide": "block",
+     "level": "faulted",
+     "no_guide": "block"
+    },
+    "pack_below_warning": {
+     "guide": "ack",
+     "level": "degraded",
+     "no_guide": "ack"
+    },
+    "pack_low": {
+     "guide": "block",
+     "level": "faulted",
+     "no_guide": "block"
+    },
+    "pack_not_reported": {
+     "guide": "show",
+     "level": "not_reported",
+     "no_guide": "show"
+    },
+    "supervisor_critical_down": {
+     "guide": "block",
+     "level": "faulted",
+     "no_guide": "block"
+    },
+    "supervisor_not_reported": {
+     "guide": "block",
+     "level": "not_reported",
+     "no_guide": "block"
+    },
+    "supervisor_task_missed": {
+     "guide": "show",
+     "level": "degraded",
+     "no_guide": "show"
+    }
+   },
+   "type": "u8",
+   "values": {
+    "baro_faulted": 40,
+    "baro_never_sampled": 41,
+    "baro_not_reported": 32,
+    "baro_stale": 36,
+    "ble_advertising": 146,
+    "ble_connected": 147,
+    "ble_not_reported": 144,
+    "ble_off": 145,
+    "flight_fault_armed_guide_restarted": 138,
+    "flight_fault_armed_link_lost": 136,
+    "flight_fault_armed_xiao_restarted": 137,
+    "flight_not_reported": 128,
+    "gps_no_3d_fix": 24,
+    "gps_not_reported": 16,
+    "gps_poor_fix": 20,
+    "gps_receiver_faulted": 28,
+    "link_down": 124,
+    "link_guide_degraded": 116,
+    "link_guide_faulted": 120,
+    "link_not_reported": 112,
+    "logger_flash_faulted": 60,
+    "logger_no_log_open": 56,
+    "logger_not_reported": 48,
+    "logger_room_below_full_rate": 52,
+    "logger_room_short": 53,
+    "lora_not_reported": 64,
+    "lora_radio_faulted": 72,
+    "lora_send_failing": 73,
+    "pack_below_warning": 84,
+    "pack_low": 88,
+    "pack_not_reported": 80,
+    "supervisor_critical_down": 108,
+    "supervisor_not_reported": 96,
+    "supervisor_task_missed": 100
+   }
+  },
+  "health_level": {
+   "doc": "A health level (health.md, Levels). not_reported is the board's own mark for a source it has heard nothing from; a module reports ok, degraded or faulted through its items' reasons.",
+   "type": "u8",
+   "values": {
+    "degraded": 2,
+    "faulted": 3,
+    "not_reported": 0,
+    "ok": 1
+   }
+  },
+  "health_source": {
+   "doc": "The modules that report to the Tracker health board, the high nibble of a health item. 0 is not a source, so an item byte of 0 is an empty slot. New sources are added at the end.",
+   "type": "u8",
+   "values": {
+    "baro": 2,
+    "ble": 9,
+    "flight": 8,
+    "gps": 1,
+    "link": 7,
+    "logger": 3,
+    "lora": 4,
+    "pack": 5,
+    "supervisor": 6
+   }
+  },
+  "link_identity": {
+   "doc": "which end sent the handshake (docs/design/messages.md, Handshake): the Tracker, the real Guide or an emulated Guide",
+   "type": "u8",
+   "values": {
+    "emulated_guide": 3,
+    "guide": 2,
+    "tracker": 1,
+    "unknown": 0
    }
   },
   "state": {
@@ -344,6 +624,57 @@ const TABLE = {
   {
    "fields": [
     {
+     "count": 4,
+     "enum_ref": "health_item",
+     "name": "health_report",
+     "offset": 0,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum": {
+      "current": 1,
+      "failed": 3,
+      "never": 0,
+      "stale": 2
+     },
+     "name": "state",
+     "offset": 4,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "on_wake",
+     "offset": 5,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "period_ms",
+     "offset": 6,
+     "type": "u16",
+     "unit": "ms"
+    },
+    {
+     "count": 1,
+     "name": "fail_count",
+     "offset": 8,
+     "type": "u32",
+     "unit": "1"
+    }
+   ],
+   "id": 1050,
+   "kind": "bus",
+   "name": "baro_health",
+   "size": 12,
+   "version": 2
+  },
+  {
+   "fields": [
+    {
      "count": 1,
      "name": "p_pa",
      "offset": 0,
@@ -490,6 +821,93 @@ const TABLE = {
   {
    "fields": [
     {
+     "count": 4,
+     "enum_ref": "health_item",
+     "name": "health_report",
+     "offset": 0,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum": {
+      "advertising": 1,
+      "connected": 2,
+      "off": 0
+     },
+     "name": "radio",
+     "offset": 4,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum": {
+      "find": 2,
+      "none": 0,
+      "safe": 1
+     },
+     "name": "reason",
+     "offset": 5,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 2,
+     "name": "pad0",
+     "offset": 6,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 1066,
+   "kind": "bus",
+   "name": "ble_state",
+   "size": 8,
+   "version": 2
+  },
+  {
+   "fields": [
+    {
+     "count": 1,
+     "enum": {
+      "brown_out": 2,
+      "fast_copy": 3,
+      "fast_start": 0,
+      "no_counter": 6,
+      "not_beside": 5,
+      "power_on": 1,
+      "tracker_rtc": 4
+     },
+     "name": "reason",
+     "offset": 0,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad0",
+     "offset": 1,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad1",
+     "offset": 2,
+     "type": "u16",
+     "unit": "1"
+    }
+   ],
+   "id": 1074,
+   "kind": "bus",
+   "name": "boot_restore",
+   "size": 4,
+   "version": 1
+  },
+  {
+   "fields": [
+    {
      "count": 1,
      "name": "word",
      "offset": 0,
@@ -515,6 +933,23 @@ const TABLE = {
    "kind": "bus",
    "name": "fire_request",
    "size": 8,
+   "version": 1
+  },
+  {
+   "fields": [
+    {
+     "count": 4,
+     "enum_ref": "health_item",
+     "name": "health_report",
+     "offset": 0,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 1072,
+   "kind": "bus",
+   "name": "flight_health",
+   "size": 4,
    "version": 1
   },
   {
@@ -755,6 +1190,133 @@ const TABLE = {
    "name": "gps_health",
    "size": 32,
    "version": 1
+  },
+  {
+   "fields": [
+    {
+     "count": 4,
+     "enum_ref": "health_item",
+     "name": "health_report",
+     "offset": 0,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum": {
+      "full_rate": 0,
+      "reduced_rate": 1,
+      "sleep_cold": 3,
+      "sleep_warm": 2
+     },
+     "name": "mode",
+     "offset": 4,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum": {
+      "answered": 1,
+      "no_answer": 2,
+      "waiting": 0
+     },
+     "name": "setup",
+     "offset": 5,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum": {
+      "dead_reckoning": 1,
+      "fix_2d": 2,
+      "fix_3d": 3,
+      "gnss_dr": 4,
+      "none": 0,
+      "time_only": 5
+     },
+     "name": "fix_type",
+     "offset": 6,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "sv_view",
+     "offset": 7,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "cno_max_dbhz",
+     "offset": 8,
+     "type": "u8",
+     "unit": "dBHz"
+    },
+    {
+     "count": 1,
+     "name": "cno_avg_dbhz",
+     "offset": 9,
+     "type": "u8",
+     "unit": "dBHz"
+    },
+    {
+     "count": 2,
+     "name": "pad0",
+     "offset": 10,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "inf_error_count",
+     "offset": 12,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "inf_warning_count",
+     "offset": 16,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "ck_error_count",
+     "offset": 20,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "oversize_count",
+     "offset": 24,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "sync_skip_count",
+     "offset": 28,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "uart_overflow_count",
+     "offset": 32,
+     "type": "u32",
+     "unit": "1"
+    }
+   ],
+   "id": 1043,
+   "kind": "bus",
+   "name": "gps_health",
+   "size": 36,
+   "version": 2
   },
   {
    "fields": [
@@ -1095,6 +1657,186 @@ const TABLE = {
   {
    "fields": [
     {
+     "const": 71,
+     "count": 1,
+     "name": "magic",
+     "offset": 0,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "const": 3,
+     "count": 1,
+     "name": "type",
+     "offset": 1,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "len",
+     "offset": 2,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum": {
+      "echoed": 2,
+      "holding": 1,
+      "idle": 0,
+      "no_reply": 3
+     },
+     "name": "state",
+     "offset": 4,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "cmd",
+     "offset": 5,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "channel",
+     "offset": 6,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad0",
+     "offset": 7,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "cmd_number",
+     "offset": 8,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "code",
+     "offset": 10,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "result",
+     "offset": 12,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "tap",
+     "offset": 13,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum": {
+      "busy": 1,
+      "invalid": 2,
+      "none": 0
+     },
+     "name": "refused",
+     "offset": 14,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "refused_tap",
+     "offset": 15,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "age_cs",
+     "offset": 16,
+     "type": "u16",
+     "unit": "cs"
+    }
+   ],
+   "id": 1289,
+   "kind": "bus",
+   "name": "gs_command_report",
+   "size": 18,
+   "version": 1
+  },
+  {
+   "fields": [
+    {
+     "const": 67,
+     "count": 1,
+     "name": "magic",
+     "offset": 0,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "const": 1,
+     "count": 1,
+     "name": "version",
+     "offset": 1,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "cmd",
+     "offset": 2,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "channel",
+     "offset": 3,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "code",
+     "offset": 4,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad0",
+     "offset": 6,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "tap",
+     "offset": 7,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 1288,
+   "kind": "bus",
+   "name": "gs_command_request",
+   "size": 8,
+   "version": 1
+  },
+  {
+   "fields": [
+    {
      "count": 1,
      "name": "arrival_ms",
      "offset": 0,
@@ -1337,6 +2079,92 @@ const TABLE = {
    "fields": [
     {
      "count": 1,
+     "name": "since_us",
+     "offset": 0,
+     "type": "i64",
+     "unit": "us"
+    },
+    {
+     "count": 1,
+     "name": "cmd_number",
+     "offset": 8,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "code",
+     "offset": 10,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "state",
+     "offset": 12,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "cmd",
+     "offset": 13,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "result",
+     "offset": 14,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "tap",
+     "offset": 15,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "refused",
+     "offset": 16,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "refused_tap",
+     "offset": 17,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad0",
+     "offset": 18,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad1",
+     "offset": 20,
+     "type": "u32",
+     "unit": "1"
+    }
+   ],
+   "id": 1542,
+   "kind": "bus",
+   "name": "gs_report",
+   "size": 24,
+   "version": 2
+  },
+  {
+   "fields": [
+    {
+     "count": 1,
      "name": "code",
      "offset": 0,
      "type": "u16",
@@ -1383,6 +2211,36 @@ const TABLE = {
    "name": "gs_request",
    "size": 8,
    "version": 1
+  },
+  {
+   "fields": [
+    {
+     "count": 1,
+     "name": "code",
+     "offset": 0,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "cmd",
+     "offset": 2,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "tap",
+     "offset": 3,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 1541,
+   "kind": "bus",
+   "name": "gs_request",
+   "size": 4,
+   "version": 2
   },
   {
    "fields": [
@@ -1573,6 +2431,73 @@ const TABLE = {
    "kind": "bus",
    "name": "guide_command",
    "size": 8,
+   "version": 1
+  },
+  {
+   "fields": [
+    {
+     "count": 1,
+     "name": "cmd_number",
+     "offset": 0,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "code",
+     "offset": 2,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "cmd",
+     "offset": 4,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 3,
+     "name": "pad0",
+     "offset": 5,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 1061,
+   "kind": "bus",
+   "name": "guide_command",
+   "size": 8,
+   "version": 2
+  },
+  {
+   "fields": [
+    {
+     "count": 1,
+     "name": "cmd_number",
+     "offset": 0,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "result",
+     "offset": 2,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad0",
+     "offset": 3,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 517,
+   "kind": "bus",
+   "name": "guide_command_outcome",
+   "size": 4,
    "version": 1
   },
   {
@@ -1876,6 +2801,105 @@ const TABLE = {
    "fields": [
     {
      "count": 1,
+     "name": "guide_age_ms",
+     "offset": 0,
+     "type": "u32",
+     "unit": "ms"
+    },
+    {
+     "count": 1,
+     "name": "vbat_v",
+     "offset": 4,
+     "type": "f32",
+     "unit": "V"
+    },
+    {
+     "count": 1,
+     "name": "watched",
+     "offset": 8,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "acked",
+     "offset": 10,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "count",
+     "offset": 12,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "bits": {
+      "overflow": 0
+     },
+     "count": 1,
+     "name": "flags",
+     "offset": 13,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 2,
+     "name": "pad0",
+     "offset": 14,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 16,
+     "enum_ref": "health_item",
+     "name": "items",
+     "offset": 16,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 1051,
+   "kind": "bus",
+   "name": "health_board",
+   "size": 32,
+   "version": 4
+  },
+  {
+   "fields": [
+    {
+     "count": 1,
+     "name": "cmd_number",
+     "offset": 0,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "result",
+     "offset": 2,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad0",
+     "offset": 3,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 1071,
+   "kind": "bus",
+   "name": "health_command_outcome",
+   "size": 4,
+   "version": 1
+  },
+  {
+   "fields": [
+    {
+     "count": 1,
      "name": "n",
      "offset": 0,
      "type": "u8",
@@ -2082,6 +3106,172 @@ const TABLE = {
    "name": "led_request",
    "size": 4,
    "version": 1
+  },
+  {
+   "fields": [
+    {
+     "count": 1,
+     "name": "rx_age_ms",
+     "offset": 0,
+     "type": "u32",
+     "unit": "ms"
+    },
+    {
+     "count": 1,
+     "name": "peer_boot_id",
+     "offset": 4,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "peer_boot_changes",
+     "offset": 8,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "peer_fw_major",
+     "offset": 12,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "peer_fw_minor",
+     "offset": 13,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "peer_fw_patch",
+     "offset": 14,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum_ref": "link_identity",
+     "name": "peer_identity",
+     "offset": 16,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "bits": {
+      "catalogue_match": 2,
+      "fw_match": 3,
+      "peer_known": 1,
+      "up": 0
+     },
+     "count": 1,
+     "name": "flags",
+     "offset": 17,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 2,
+     "name": "pad0",
+     "offset": 18,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 1076,
+   "kind": "bus",
+   "name": "link_facts",
+   "size": 20,
+   "version": 1
+  },
+  {
+   "fields": [
+    {
+     "count": 4,
+     "enum_ref": "health_item",
+     "name": "health_report",
+     "offset": 0,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "rx_age_ms",
+     "offset": 4,
+     "type": "u32",
+     "unit": "ms"
+    },
+    {
+     "count": 1,
+     "name": "peer_boot_id",
+     "offset": 8,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "peer_boot_changes",
+     "offset": 12,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "peer_fw_major",
+     "offset": 16,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "peer_fw_minor",
+     "offset": 17,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "peer_fw_patch",
+     "offset": 18,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum_ref": "link_identity",
+     "name": "peer_identity",
+     "offset": 20,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "bits": {
+      "catalogue_match": 2,
+      "fw_match": 3,
+      "peer_known": 1,
+      "up": 0
+     },
+     "count": 1,
+     "name": "flags",
+     "offset": 21,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 2,
+     "name": "pad0",
+     "offset": 22,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 1076,
+   "kind": "bus",
+   "name": "link_facts",
+   "size": 24,
+   "version": 2
   },
   {
    "fields": [
@@ -2426,6 +3616,100 @@ const TABLE = {
     },
     {
      "count": 1,
+     "name": "restart_seq",
+     "offset": 4,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 28,
+     "name": "restart",
+     "offset": 8,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "cmd_next",
+     "offset": 36,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "bits": {
+      "closed": 3,
+      "have_counter": 1,
+      "have_last": 5,
+      "have_restart": 0,
+      "resumed": 2,
+      "skipped": 4
+     },
+     "count": 1,
+     "name": "flags",
+     "offset": 38,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad0",
+     "offset": 39,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "last",
+     "offset": 40,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "code",
+     "offset": 42,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "cmd",
+     "offset": 44,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "result",
+     "offset": 45,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 2,
+     "name": "pad1",
+     "offset": 46,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 1059,
+   "kind": "bus",
+   "name": "log_recovery",
+   "size": 48,
+   "version": 4
+  },
+  {
+   "fields": [
+    {
+     "count": 1,
+     "name": "log_id",
+     "offset": 0,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
      "name": "flight_free_bytes",
      "offset": 4,
      "type": "u32",
@@ -2618,6 +3902,149 @@ const TABLE = {
    "name": "logger_health",
    "size": 36,
    "version": 2
+  },
+  {
+   "fields": [
+    {
+     "count": 4,
+     "enum_ref": "health_item",
+     "name": "health_report",
+     "offset": 0,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "log_id",
+     "offset": 4,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "flight_free_bytes",
+     "offset": 8,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "drops",
+     "offset": 12,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "restart_lost",
+     "offset": 16,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "restart_seq_landed",
+     "offset": 20,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "restart_due",
+     "offset": 24,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum": {
+      "flight": 1,
+      "landed": 2,
+      "pad": 0
+     },
+     "name": "area",
+     "offset": 25,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "bits": {
+      "closed_waiting": 1,
+      "flash_fault": 2,
+      "open": 0,
+      "overflow": 5,
+      "restart_landed": 6,
+      "room_full_ok": 4,
+      "room_low_ok": 3
+     },
+     "count": 1,
+     "name": "flags",
+     "offset": 26,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "thin_level",
+     "offset": 27,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "area_free_bytes",
+     "offset": 28,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "cap_dropped",
+     "offset": 32,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "bits": {
+      "compacting": 1,
+      "thinning": 0
+     },
+     "count": 1,
+     "name": "thin_flags",
+     "offset": 36,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 3,
+     "name": "pad0",
+     "offset": 37,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 1058,
+   "kind": "bus",
+   "name": "logger_health",
+   "size": 40,
+   "version": 3
+  },
+  {
+   "fields": [
+    {
+     "count": 4,
+     "enum_ref": "health_item",
+     "name": "health_report",
+     "offset": 0,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 1073,
+   "kind": "bus",
+   "name": "lora_health",
+   "size": 4,
+   "version": 1
   },
   {
    "fields": [
@@ -3037,11 +4464,6 @@ const TABLE = {
       "no_gps": 0
      },
      "count": 1,
-     "hard_stop": [
-      "baro_fault",
-      "log_block",
-      "batt_block"
-     ],
      "name": "warn",
      "offset": 40,
      "type": "u16",
@@ -3128,15 +4550,8 @@ const TABLE = {
       "none": 0,
       "xiao_restarted": 3
      },
-     "mask": 7,
      "name": "fault_armed_reason",
      "offset": 50,
-     "rank": {
-      "guide_restarted": 3,
-      "link_lost": 1,
-      "none": 0,
-      "xiao_restarted": 2
-     },
      "type": "u8",
      "unit": "1"
     },
@@ -3360,12 +4775,6 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "ack": {
-      "batt_warn": 1793,
-      "fault_armed": 2561,
-      "log_warn": 2051,
-      "no_gps": 1025
-     },
      "bits": {
       "baro_fault": 1,
       "batt_block": 5,
@@ -3376,11 +4785,6 @@ const TABLE = {
       "no_gps": 0
      },
      "count": 1,
-     "hard_stop": [
-      "baro_fault",
-      "log_block",
-      "batt_block"
-     ],
      "name": "warn",
      "offset": 40,
      "type": "u16",
@@ -3468,15 +4872,8 @@ const TABLE = {
       "none": 0,
       "xiao_restarted": 3
      },
-     "mask": 7,
      "name": "fault_armed_reason",
      "offset": 51,
-     "rank": {
-      "guide_restarted": 3,
-      "link_lost": 1,
-      "none": 0,
-      "xiao_restarted": 2
-     },
      "type": "u8",
      "unit": "1"
     },
@@ -3524,6 +4921,351 @@ const TABLE = {
    "name": "lora_packet",
    "size": 60,
    "version": 4
+  },
+  {
+   "fields": [
+    {
+     "const": 88,
+     "count": 1,
+     "name": "magic",
+     "offset": 0,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "const": 5,
+     "count": 1,
+     "name": "version",
+     "offset": 1,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum": {
+      "telemetry": 1
+     },
+     "name": "type",
+     "offset": 2,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum_ref": "state",
+     "name": "state",
+     "offset": 3,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "seq",
+     "offset": 4,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "bits": {
+      "altimeter_only": 2,
+      "armed": 1,
+      "ble_on": 10,
+      "fix_stale": 15,
+      "gps_valid": 5,
+      "guide_stale": 0,
+      "ready_to_arm": 14,
+      "retrieval_latch": 9,
+      "retrieval_step_b0": 11,
+      "retrieval_step_b1": 12,
+      "retrieval_step_b2": 13,
+      "sim": 6,
+      "warm_restart": 4
+     },
+     "count": 1,
+     "name": "flags",
+     "offset": 6,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "lat_e7",
+     "offset": 8,
+     "type": "i32",
+     "unit": "deg*1e-7"
+    },
+    {
+     "count": 1,
+     "name": "lon_e7",
+     "offset": 12,
+     "type": "i32",
+     "unit": "deg*1e-7"
+    },
+    {
+     "count": 1,
+     "name": "h_msl_cm",
+     "offset": 16,
+     "type": "i32",
+     "unit": "cm"
+    },
+    {
+     "count": 1,
+     "name": "alt_agl_m",
+     "offset": 20,
+     "type": "f32",
+     "unit": "m"
+    },
+    {
+     "count": 1,
+     "name": "vz_n_mps",
+     "offset": 24,
+     "type": "f32",
+     "unit": "m/s"
+    },
+    {
+     "count": 1,
+     "name": "guide_age_ds",
+     "offset": 28,
+     "type": "u16",
+     "unit": "ds"
+    },
+    {
+     "count": 1,
+     "name": "next_rx_ds",
+     "offset": 30,
+     "type": "u16",
+     "unit": "ds"
+    },
+    {
+     "count": 1,
+     "name": "vbat_dv",
+     "offset": 32,
+     "type": "u8",
+     "unit": "dV"
+    },
+    {
+     "bits": {
+      "guide_av_low": 1,
+      "pyro_low": 2,
+      "servo_low": 3,
+      "tracker_av_degraded": 4,
+      "tracker_av_low": 0
+     },
+     "count": 1,
+     "name": "batt",
+     "offset": 33,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pyro_fired",
+     "offset": 34,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pyro_cont",
+     "offset": 35,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum": {
+      "fix_2d": 2,
+      "fix_3d": 3,
+      "none": 0
+     },
+     "name": "fix_type",
+     "offset": 36,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "num_sv",
+     "offset": 37,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "bits": {
+      "baro": 2,
+      "gps": 4,
+      "highg": 1,
+      "imu": 0,
+      "link": 7,
+      "log_flash": 6,
+      "mag": 3,
+      "tracker_baro": 5
+     },
+     "count": 1,
+     "name": "health",
+     "offset": 38,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pyro_locked",
+     "offset": 39,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "bits": {
+      "baro_fault": 1,
+      "batt_block": 5,
+      "batt_warn": 4,
+      "fault_armed": 6,
+      "log_block": 3,
+      "log_warn": 2,
+      "no_gps": 0
+     },
+     "count": 1,
+     "name": "warn",
+     "offset": 40,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "warn_acked",
+     "offset": 42,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "cmd_next",
+     "offset": 44,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "cmd_last",
+     "offset": 46,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum": {
+      "bad_signature": 4,
+      "busy": 12,
+      "moving": 14,
+      "no_beeper": 16,
+      "nogo": 5,
+      "none": 0,
+      "not_applied": 13,
+      "replay": 3,
+      "sim_rule": 7,
+      "warn_not_acked": 6,
+      "worked": 1,
+      "wrong_path": 15,
+      "wrong_phase": 2
+     },
+     "name": "cmd_result",
+     "offset": 47,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum": {
+      "good": 2,
+      "none": 0,
+      "poor": 1
+     },
+     "name": "nav_quality",
+     "offset": 48,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "bits": {
+      "accel": 2,
+      "baro": 0,
+      "gps": 1
+     },
+     "count": 1,
+     "name": "nav_sensors",
+     "offset": 49,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad0",
+     "offset": 50,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum": {
+      "guide_restarted": 2,
+      "link_lost": 1,
+      "none": 0,
+      "xiao_restarted": 3
+     },
+     "name": "fault_armed_reason",
+     "offset": 51,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "peak_alt_m",
+     "offset": 52,
+     "type": "f32",
+     "unit": "m"
+    },
+    {
+     "count": 1,
+     "name": "event_age_ds",
+     "offset": 56,
+     "type": "u16",
+     "unit": "ds"
+    },
+    {
+     "count": 1,
+     "name": "launch_age_ds",
+     "offset": 58,
+     "type": "u16",
+     "unit": "ds"
+    },
+    {
+     "count": 1,
+     "enum_ref": "event_code",
+     "name": "event",
+     "offset": 60,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "event_count",
+     "offset": 61,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad1",
+     "offset": 62,
+     "type": "u16",
+     "unit": "1"
+    }
+   ],
+   "id": 1281,
+   "kind": "bus",
+   "name": "lora_packet",
+   "size": 64,
+   "version": 5
   },
   {
    "fields": [
@@ -3618,6 +5360,96 @@ const TABLE = {
    "name": "lora_uplink",
    "size": 18,
    "version": 1
+  },
+  {
+   "fields": [
+    {
+     "const": 89,
+     "count": 1,
+     "name": "magic",
+     "offset": 0,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "const": 2,
+     "count": 1,
+     "name": "version",
+     "offset": 1,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum": {
+      "ack_warning": 3,
+      "arm": 1,
+      "bench_pyro": 7,
+      "disarm": 2,
+      "ematch_enable": 8,
+      "find_beeper": 15,
+      "find_ble": 14,
+      "fire_held": 9,
+      "keepalive": 10,
+      "retrieval_profile": 13,
+      "sim_boost": 6,
+      "sim_off": 5,
+      "sim_on": 4,
+      "unlock": 12
+     },
+     "name": "cmd",
+     "offset": 2,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "channel",
+     "offset": 3,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "seq",
+     "offset": 4,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "code",
+     "offset": 6,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad1",
+     "offset": 8,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad0",
+     "offset": 9,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 8,
+     "name": "mac",
+     "offset": 10,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 1284,
+   "kind": "bus",
+   "name": "lora_uplink",
+   "size": 18,
+   "version": 2
   },
   {
    "fields": [
@@ -3819,6 +5651,29 @@ const TABLE = {
    "fields": [
     {
      "count": 1,
+     "name": "cont",
+     "offset": 0,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 3,
+     "name": "reserved",
+     "offset": 1,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 771,
+   "kind": "bus",
+   "name": "pyro_cont",
+   "size": 4,
+   "version": 1
+  },
+  {
+   "fields": [
+    {
+     "count": 1,
      "name": "fired",
      "offset": 0,
      "type": "u8",
@@ -3944,6 +5799,40 @@ const TABLE = {
    "name": "pyro_status",
    "size": 10,
    "version": 2
+  },
+  {
+   "fields": [
+    {
+     "count": 1,
+     "enum": {
+      "off": 0,
+      "on": 1
+     },
+     "name": "rail",
+     "offset": 0,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad0",
+     "offset": 1,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad1",
+     "offset": 2,
+     "type": "u16",
+     "unit": "1"
+    }
+   ],
+   "id": 1075,
+   "kind": "bus",
+   "name": "qwiic_request",
+   "size": 4,
+   "version": 1
   },
   {
    "fields": [
@@ -4297,6 +6186,169 @@ const TABLE = {
    "fields": [
     {
      "count": 1,
+     "name": "launch_t_us",
+     "offset": 0,
+     "type": "i64",
+     "unit": "us"
+    },
+    {
+     "count": 1,
+     "name": "guide_lost_ms",
+     "offset": 8,
+     "type": "u32",
+     "unit": "ms"
+    },
+    {
+     "bits": {
+      "armed": 0,
+      "ready_to_arm": 3,
+      "retrieval_latch": 2,
+      "settling": 1,
+      "warm_restart": 4
+     },
+     "count": 1,
+     "name": "flags",
+     "offset": 12,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum_ref": "state",
+     "name": "state",
+     "offset": 14,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum": {
+      "ble_on": 3,
+      "find_received": 2,
+      "latched": 1,
+      "none": 0,
+      "unlock_pending": 4
+     },
+     "name": "retrieval_step",
+     "offset": 15,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum": {
+      "healthy": 1,
+      "lost": 2,
+      "not_installed": 0
+     },
+     "name": "guide",
+     "offset": 16,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "prep_latch",
+     "offset": 17,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 6,
+     "name": "pad0",
+     "offset": 18,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 1035,
+   "kind": "bus",
+   "name": "reported_state",
+   "size": 24,
+   "version": 4
+  },
+  {
+   "fields": [
+    {
+     "count": 1,
+     "name": "launch_t_us",
+     "offset": 0,
+     "type": "i64",
+     "unit": "us"
+    },
+    {
+     "count": 1,
+     "name": "guide_lost_ms",
+     "offset": 8,
+     "type": "u32",
+     "unit": "ms"
+    },
+    {
+     "bits": {
+      "armed": 0,
+      "ready_to_arm": 3,
+      "retrieval_latch": 2,
+      "settling": 1,
+      "warm_restart": 4
+     },
+     "count": 1,
+     "name": "flags",
+     "offset": 12,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum_ref": "state",
+     "name": "state",
+     "offset": 14,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum": {
+      "ble_on": 3,
+      "find_received": 2,
+      "latched": 1,
+      "none": 0,
+      "unlock_pending": 4
+     },
+     "name": "retrieval_step",
+     "offset": 15,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum": {
+      "healthy": 1,
+      "lost": 2,
+      "not_installed": 0
+     },
+     "name": "guide",
+     "offset": 16,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 7,
+     "name": "pad0",
+     "offset": 17,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 1035,
+   "kind": "bus",
+   "name": "reported_state",
+   "size": 24,
+   "version": 5
+  },
+  {
+   "fields": [
+    {
+     "count": 1,
      "name": "active",
      "offset": 0,
      "type": "u8",
@@ -4347,6 +6399,68 @@ const TABLE = {
    "kind": "bus",
    "name": "retrieval_wake",
    "size": 4,
+   "version": 1
+  },
+  {
+   "fields": [
+    {
+     "count": 4,
+     "enum_ref": "health_item",
+     "name": "health_report",
+     "offset": 0,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "down",
+     "offset": 4,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "missed",
+     "offset": 8,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad_resets",
+     "offset": 12,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "flight_resets",
+     "offset": 13,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "bits": {
+      "resets_stopped": 0
+     },
+     "count": 1,
+     "name": "flags",
+     "offset": 14,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad0",
+     "offset": 15,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 1077,
+   "kind": "bus",
+   "name": "supervisor_health",
+   "size": 16,
    "version": 1
   },
   {
@@ -4669,6 +6783,55 @@ const TABLE = {
    "fields": [
     {
      "count": 1,
+     "name": "cmd_number",
+     "offset": 0,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "code",
+     "offset": 2,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "cmd",
+     "offset": 4,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum": {
+      "ble": 1,
+      "lora": 0,
+      "usb": 2
+     },
+     "name": "path",
+     "offset": 5,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 2,
+     "name": "pad0",
+     "offset": 6,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 1038,
+   "kind": "bus",
+   "name": "trk_command",
+   "size": 8,
+   "version": 3
+  },
+  {
+   "fields": [
+    {
+     "count": 1,
      "name": "next",
      "offset": 0,
      "type": "u16",
@@ -4724,6 +6887,66 @@ const TABLE = {
    "name": "trk_command_outcome",
    "size": 8,
    "version": 1
+  },
+  {
+   "fields": [
+    {
+     "count": 1,
+     "name": "cmd_number",
+     "offset": 0,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "result",
+     "offset": 2,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "prep_latch",
+     "offset": 3,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 1039,
+   "kind": "bus",
+   "name": "trk_command_outcome",
+   "size": 4,
+   "version": 2
+  },
+  {
+   "fields": [
+    {
+     "count": 1,
+     "name": "cmd_number",
+     "offset": 0,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "result",
+     "offset": 2,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad0",
+     "offset": 3,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 1039,
+   "kind": "bus",
+   "name": "trk_command_outcome",
+   "size": 4,
+   "version": 3
   },
   {
    "fields": [
@@ -4925,6 +7148,68 @@ const TABLE = {
    "name": "trk_command_restore",
    "size": 12,
    "version": 2
+  },
+  {
+   "fields": [
+    {
+     "count": 1,
+     "name": "next",
+     "offset": 0,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "last",
+     "offset": 2,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "code",
+     "offset": 4,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "cmd",
+     "offset": 6,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "bits": {
+      "have_counter": 0,
+      "have_last": 1
+     },
+     "count": 1,
+     "name": "flags",
+     "offset": 7,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "result",
+     "offset": 8,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 3,
+     "name": "pad0",
+     "offset": 9,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 1040,
+   "kind": "bus",
+   "name": "trk_command_restore",
+   "size": 12,
+   "version": 3
   },
   {
    "fields": [
@@ -5236,6 +7521,192 @@ const TABLE = {
   {
    "fields": [
     {
+     "count": 1,
+     "name": "pack_v",
+     "offset": 0,
+     "type": "f32",
+     "unit": "V"
+    },
+    {
+     "count": 1,
+     "name": "pack_a",
+     "offset": 4,
+     "type": "f32",
+     "unit": "A"
+    },
+    {
+     "count": 1,
+     "name": "rail_3v3_v",
+     "offset": 8,
+     "type": "f32",
+     "unit": "V"
+    },
+    {
+     "count": 1,
+     "name": "qwiic_a",
+     "offset": 12,
+     "type": "f32",
+     "unit": "A"
+    },
+    {
+     "bits": {
+      "pack_critical": 0,
+      "pack_warning": 2,
+      "qwiic_critical": 1,
+      "qwiic_warning": 3
+     },
+     "count": 1,
+     "name": "alerts",
+     "offset": 16,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "bits": {
+      "buffer_on": 1,
+      "overcurrent": 2,
+      "rail_on": 0,
+      "ready": 3
+     },
+     "count": 1,
+     "name": "qwiic",
+     "offset": 17,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum": {
+      "alert": 1,
+      "read": 0,
+      "wake": 2
+     },
+     "name": "cause",
+     "offset": 18,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad0",
+     "offset": 19,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "fail_count",
+     "offset": 20,
+     "type": "u32",
+     "unit": "1"
+    }
+   ],
+   "id": 1028,
+   "kind": "bus",
+   "name": "trk_power",
+   "size": 24,
+   "version": 1
+  },
+  {
+   "fields": [
+    {
+     "count": 4,
+     "enum_ref": "health_item",
+     "name": "health_report",
+     "offset": 0,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pack_v",
+     "offset": 4,
+     "type": "f32",
+     "unit": "V"
+    },
+    {
+     "count": 1,
+     "name": "pack_a",
+     "offset": 8,
+     "type": "f32",
+     "unit": "A"
+    },
+    {
+     "count": 1,
+     "name": "rail_3v3_v",
+     "offset": 12,
+     "type": "f32",
+     "unit": "V"
+    },
+    {
+     "count": 1,
+     "name": "qwiic_a",
+     "offset": 16,
+     "type": "f32",
+     "unit": "A"
+    },
+    {
+     "bits": {
+      "pack_critical": 0,
+      "pack_warning": 2,
+      "qwiic_critical": 1,
+      "qwiic_warning": 3
+     },
+     "count": 1,
+     "name": "alerts",
+     "offset": 20,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "bits": {
+      "buffer_on": 1,
+      "overcurrent": 2,
+      "rail_on": 0,
+      "ready": 3
+     },
+     "count": 1,
+     "name": "qwiic",
+     "offset": 21,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum": {
+      "alert": 1,
+      "read": 0,
+      "wake": 2
+     },
+     "name": "cause",
+     "offset": 22,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad0",
+     "offset": 23,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "fail_count",
+     "offset": 24,
+     "type": "u32",
+     "unit": "1"
+    }
+   ],
+   "id": 1028,
+   "kind": "bus",
+   "name": "trk_power",
+   "size": 28,
+   "version": 2
+  },
+  {
+   "fields": [
+    {
      "count": 20,
      "name": "record",
      "offset": 0,
@@ -5310,6 +7781,68 @@ const TABLE = {
    "name": "trk_restart",
    "size": 28,
    "version": 2
+  },
+  {
+   "fields": [
+    {
+     "count": 20,
+     "name": "record",
+     "offset": 0,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "cmd_next",
+     "offset": 20,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "profile_active",
+     "offset": 22,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "profile_stored",
+     "offset": 23,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad1",
+     "offset": 24,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "bits": {
+      "have_counter": 0,
+      "profile_stored": 1
+     },
+     "count": 1,
+     "name": "flags",
+     "offset": 25,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad0",
+     "offset": 26,
+     "type": "u16",
+     "unit": "1"
+    }
+   ],
+   "id": 1056,
+   "kind": "bus",
+   "name": "trk_restart",
+   "size": 28,
+   "version": 3
   },
   {
    "fields": [
@@ -5561,7 +8094,7 @@ const TABLE = {
      },
      {
       "count": 1,
-      "name": "channel",
+      "name": "pad0",
       "offset": 47,
       "type": "u8",
       "unit": "1"
@@ -5575,14 +8108,14 @@ const TABLE = {
      },
      {
       "count": 1,
-      "name": "find",
+      "name": "pad1",
       "offset": 50,
       "type": "u8",
       "unit": "1"
      },
      {
       "count": 1,
-      "name": "prep_latch",
+      "name": "pad2",
       "offset": 51,
       "type": "u8",
       "unit": "1"
@@ -5591,7 +8124,7 @@ const TABLE = {
     "name": "flight_header",
     "size": 52,
     "type": 2,
-    "version": 2
+    "version": 4
    },
    {
     "name": "link_bulk",
@@ -5819,7 +8352,7 @@ const TABLE = {
      },
      {
       "count": 1,
-      "name": "channel",
+      "name": "pad0",
       "offset": 7,
       "type": "u8",
       "unit": "1"
@@ -5833,14 +8366,14 @@ const TABLE = {
      },
      {
       "count": 1,
-      "name": "find",
+      "name": "pad1",
       "offset": 10,
       "type": "u8",
       "unit": "1"
      },
      {
       "count": 1,
-      "name": "prep_latch",
+      "name": "pad2",
       "offset": 11,
       "type": "u8",
       "unit": "1"
@@ -5849,7 +8382,7 @@ const TABLE = {
     "name": "command_state",
     "size": 12,
     "type": 14,
-    "version": 1
+    "version": 3
    },
    {
     "fields": [
@@ -6155,8 +8688,10 @@ const TABLE = {
   "ble_command_outcome": 1067,
   "ble_log_request": 1068,
   "ble_state": 1066,
+  "boot_restore": 1074,
   "download_confirm": 1286,
   "fire_request": 516,
+  "flight_health": 1072,
   "flight_state": 515,
   "flush_request": 1057,
   "gps_health": 1043,
@@ -6181,20 +8716,26 @@ const TABLE = {
   "gs_uplink": 1539,
   "gs_uplink_sent": 1540,
   "guide_command": 1061,
-  "guide_health": 1033,
+  "guide_command_outcome": 517,
+  "guide_health": 518,
   "guide_jump": 1287,
-  "guide_nav": 1032,
-  "guide_state": 1031,
   "health_board": 1051,
+  "health_command_outcome": 1071,
   "highg_sample": 258,
   "imu_sample": 257,
   "last_fix": 1064,
   "led_request": 1060,
+  "link_baud_change": 1299,
+  "link_facts": 1076,
+  "link_hello": 1296,
+  "link_ping": 1297,
+  "link_pong": 1298,
   "link_stats": 1036,
   "log_density": 1048,
   "log_record": 1282,
   "log_recovery": 1059,
   "logger_health": 1058,
+  "lora_health": 1073,
   "lora_packet": 1281,
   "lora_uplink": 1284,
   "mag_sample": 259,
@@ -6205,11 +8746,13 @@ const TABLE = {
   "power_state": 770,
   "pyro_cont": 771,
   "pyro_status": 769,
+  "qwiic_request": 1075,
   "reported_state": 1035,
   "restart_record": 1285,
   "retrieval_profile": 1062,
   "retrieval_wake": 1047,
   "servo_rail": 772,
+  "supervisor_health": 1077,
   "time_model": 1049,
   "trk_accel": 1027,
   "trk_baro": 1026,
@@ -6228,7 +8771,6 @@ const TABLE = {
   "trk_nav": 1052,
   "trk_power": 1028,
   "trk_restart": 1056,
-  "trk_snapshot": 1030,
   "trk_unlock_request": 1041,
   "usb_log_request": 1069,
   "usb_unlock_request": 1070
@@ -6245,7 +8787,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 5,
+     "const": 6,
      "count": 1,
      "name": "version",
      "offset": 1,
@@ -6284,6 +8826,7 @@ const TABLE = {
       "ble_on": 10,
       "fix_stale": 15,
       "gps_valid": 5,
+      "guide_installed": 7,
       "guide_stale": 0,
       "ready_to_arm": 14,
       "retrieval_latch": 9,
@@ -6356,29 +8899,22 @@ const TABLE = {
      "unit": "dV"
     },
     {
-     "bits": {
-      "guide_av_low": 1,
-      "pyro_low": 2,
-      "servo_low": 3,
-      "tracker_av_degraded": 4,
-      "tracker_av_low": 0
-     },
      "count": 1,
-     "name": "batt",
+     "name": "pyro_fired",
      "offset": 33,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
-     "name": "pyro_fired",
+     "name": "pyro_cont",
      "offset": 34,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
-     "name": "pyro_cont",
+     "name": "pyro_locked",
      "offset": 35,
      "type": "u8",
      "unit": "1"
@@ -6403,74 +8939,40 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "bits": {
-      "baro": 2,
-      "gps": 4,
-      "highg": 1,
-      "imu": 0,
-      "link": 7,
-      "log_flash": 6,
-      "mag": 3,
-      "tracker_baro": 5
-     },
      "count": 1,
-     "name": "health",
+     "enum": {
+      "good": 2,
+      "none": 0,
+      "poor": 1
+     },
+     "name": "nav_quality",
      "offset": 38,
      "type": "u8",
      "unit": "1"
     },
     {
+     "bits": {
+      "accel": 2,
+      "baro": 0,
+      "gps": 1
+     },
      "count": 1,
-     "name": "pyro_locked",
+     "name": "nav_sensors",
      "offset": 39,
      "type": "u8",
      "unit": "1"
     },
     {
-     "ack": {
-      "batt_warn": 1793,
-      "fault_armed": 2561,
-      "log_warn": 2051,
-      "no_gps": 1025
-     },
-     "bits": {
-      "baro_fault": 1,
-      "batt_block": 5,
-      "batt_warn": 4,
-      "fault_armed": 6,
-      "log_block": 3,
-      "log_warn": 2,
-      "no_gps": 0
-     },
      "count": 1,
-     "hard_stop": [
-      "baro_fault",
-      "log_block",
-      "batt_block"
-     ],
-     "name": "warn",
+     "name": "cmd_next",
      "offset": 40,
      "type": "u16",
      "unit": "1"
     },
     {
      "count": 1,
-     "name": "warn_acked",
-     "offset": 42,
-     "type": "u16",
-     "unit": "1"
-    },
-    {
-     "count": 1,
-     "name": "cmd_next",
-     "offset": 44,
-     "type": "u16",
-     "unit": "1"
-    },
-    {
-     "count": 1,
      "name": "cmd_last",
-     "offset": 46,
+     "offset": 42,
      "type": "u8",
      "unit": "1"
     },
@@ -6486,64 +8988,39 @@ const TABLE = {
       "not_applied": 13,
       "replay": 3,
       "sim_rule": 7,
+      "unknown_option": 17,
       "warn_not_acked": 6,
       "worked": 1,
       "wrong_path": 15,
       "wrong_phase": 2
      },
      "name": "cmd_result",
-     "offset": 47,
+     "offset": 43,
      "type": "u8",
      "unit": "1"
     },
     {
-     "count": 1,
-     "enum": {
-      "good": 2,
-      "none": 0,
-      "poor": 1
-     },
-     "name": "nav_quality",
-     "offset": 48,
+     "count": 7,
+     "enum_ref": "health_item",
+     "name": "health_items",
+     "offset": 44,
      "type": "u8",
      "unit": "1"
     },
     {
      "bits": {
-      "accel": 2,
-      "baro": 0,
-      "gps": 1
+      "acked_0": 0,
+      "acked_1": 1,
+      "acked_2": 2,
+      "acked_3": 3,
+      "acked_4": 4,
+      "acked_5": 5,
+      "acked_6": 6,
+      "more": 7
      },
      "count": 1,
-     "name": "nav_sensors",
-     "offset": 49,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 1,
-     "name": "pad0",
-     "offset": 50,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 1,
-     "enum": {
-      "guide_restarted": 2,
-      "link_lost": 1,
-      "none": 0,
-      "xiao_restarted": 3
-     },
-     "mask": 7,
-     "name": "fault_armed_reason",
+     "name": "health_marks",
      "offset": 51,
-     "rank": {
-      "guide_restarted": 3,
-      "link_lost": 1,
-      "none": 0,
-      "xiao_restarted": 2
-     },
      "type": "u8",
      "unit": "1"
     },
@@ -6595,7 +9072,7 @@ const TABLE = {
    "kind": "wire",
    "name": "lora_packet",
    "size": 64,
-   "version": 5
+   "version": 6
   },
   {
    "fields": [
@@ -6608,7 +9085,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 2,
+     "const": 3,
      "count": 1,
      "name": "version",
      "offset": 1,
@@ -6620,12 +9097,9 @@ const TABLE = {
      "enum": {
       "ack_warning": 3,
       "arm": 1,
-      "bench_pyro": 7,
       "disarm": 2,
-      "ematch_enable": 8,
       "find_beeper": 15,
       "find_ble": 14,
-      "fire_held": 9,
       "keepalive": 10,
       "retrieval_profile": 13,
       "sim_boost": 6,
@@ -6640,7 +9114,7 @@ const TABLE = {
     },
     {
      "count": 1,
-     "name": "channel",
+     "name": "pad2",
      "offset": 3,
      "type": "u8",
      "unit": "1"
@@ -6685,7 +9159,7 @@ const TABLE = {
    "kind": "wire",
    "name": "lora_uplink",
    "size": 18,
-   "version": 2
+   "version": 3
   },
   {
    "fields": [
@@ -6899,7 +9373,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1,
+     "const": 2,
      "count": 1,
      "name": "version",
      "offset": 1,
@@ -6915,7 +9389,7 @@ const TABLE = {
     },
     {
      "count": 1,
-     "name": "channel",
+     "name": "tap",
      "offset": 3,
      "type": "u8",
      "unit": "1"
@@ -6926,27 +9400,13 @@ const TABLE = {
      "offset": 4,
      "type": "u16",
      "unit": "1"
-    },
-    {
-     "count": 1,
-     "name": "pad0",
-     "offset": 6,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 1,
-     "name": "tap",
-     "offset": 7,
-     "type": "u8",
-     "unit": "1"
     }
    ],
    "id": 1288,
    "kind": "wire",
    "name": "gs_command_request",
-   "size": 8,
-   "version": 1
+   "size": 6,
+   "version": 2
   },
   {
    "fields": [
@@ -6995,43 +9455,29 @@ const TABLE = {
     },
     {
      "count": 1,
-     "name": "channel",
-     "offset": 6,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 1,
-     "name": "pad0",
-     "offset": 7,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 1,
      "name": "cmd_number",
-     "offset": 8,
+     "offset": 6,
      "type": "u16",
      "unit": "1"
     },
     {
      "count": 1,
      "name": "code",
-     "offset": 10,
+     "offset": 8,
      "type": "u16",
      "unit": "1"
     },
     {
      "count": 1,
      "name": "result",
-     "offset": 12,
+     "offset": 10,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
      "name": "tap",
-     "offset": 13,
+     "offset": 11,
      "type": "u8",
      "unit": "1"
     },
@@ -7043,21 +9489,21 @@ const TABLE = {
       "none": 0
      },
      "name": "refused",
-     "offset": 14,
+     "offset": 12,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
      "name": "refused_tap",
-     "offset": 15,
+     "offset": 13,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
      "name": "age_cs",
-     "offset": 16,
+     "offset": 14,
      "type": "u16",
      "unit": "cs"
     }
@@ -7065,8 +9511,8 @@ const TABLE = {
    "id": 1289,
    "kind": "wire",
    "name": "gs_command_report",
-   "size": 18,
-   "version": 1
+   "size": 16,
+   "version": 2
   },
   {
    "fields": [
@@ -7467,6 +9913,162 @@ const TABLE = {
    "name": "trk_ble_status",
    "size": 88,
    "version": 2
+  },
+  {
+   "fields": [
+    {
+     "count": 1,
+     "name": "catalogue_version",
+     "offset": 0,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "boot_id",
+     "offset": 4,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "fw_major",
+     "offset": 8,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "fw_minor",
+     "offset": 9,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "fw_patch",
+     "offset": 10,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum_ref": "link_identity",
+     "name": "identity",
+     "offset": 12,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 3,
+     "name": "pad0",
+     "offset": 13,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 16,
+     "name": "build_id",
+     "offset": 16,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 1296,
+   "kind": "wire",
+   "name": "link_hello",
+   "size": 32,
+   "version": 1
+  },
+  {
+   "fields": [
+    {
+     "count": 1,
+     "name": "t_guide_us",
+     "offset": 0,
+     "type": "i64",
+     "unit": "us"
+    },
+    {
+     "count": 1,
+     "name": "counter",
+     "offset": 8,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad0",
+     "offset": 12,
+     "type": "u32",
+     "unit": "1"
+    }
+   ],
+   "id": 1297,
+   "kind": "wire",
+   "name": "link_ping",
+   "size": 16,
+   "version": 1
+  },
+  {
+   "fields": [
+    {
+     "count": 1,
+     "name": "t_guide_us",
+     "offset": 0,
+     "type": "i64",
+     "unit": "us"
+    },
+    {
+     "count": 1,
+     "name": "t_rx_us",
+     "offset": 8,
+     "type": "i64",
+     "unit": "us"
+    },
+    {
+     "count": 1,
+     "name": "t_tx_us",
+     "offset": 16,
+     "type": "i64",
+     "unit": "us"
+    },
+    {
+     "count": 1,
+     "name": "counter",
+     "offset": 24,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad0",
+     "offset": 28,
+     "type": "u32",
+     "unit": "1"
+    }
+   ],
+   "id": 1298,
+   "kind": "wire",
+   "name": "link_pong",
+   "size": 32,
+   "version": 1
+  },
+  {
+   "fields": [
+    {
+     "count": 1,
+     "name": "baud",
+     "offset": 0,
+     "type": "u32",
+     "unit": "1"
+    }
+   ],
+   "id": 1299,
+   "kind": "wire",
+   "name": "link_baud_change",
+   "size": 4,
+   "version": 1
   }
  ]
 };
@@ -7554,6 +10156,7 @@ function wireOf(name) {
   if (!lay) throw new Error("unknown wire format " + name);
   return lay;
 }
+function isFrame(name) { return (TABLE.frame || []).some((l) => l.name === name); }
 
 // Bus payloads (no header).
 function decode(name, version, bytes) { return decodeLayout(layoutOf(name, version), bytes); }
@@ -7570,11 +10173,12 @@ function decodeMsg(bytes) {
   return { name, header, payload: decode(name, header.version, rest) };
 }
 
-// Fixed-size wire packets (e.g. lora_packet). Const fields (magic, version) are checked, so a
+// Wire packets: fixed-size (e.g. lora_packet) or, by name, a variable frame (below). Const fields (magic, version) are checked, so a
 // packet of another format version is reported, never misparsed (A21-4). A const that fits in
 // the buffer is checked before the size, so a shorter older packet is a version or magic
 // mismatch rather than only a length error.
 function decodeWire(name, bytes) {
+  if (isFrame(name)) return decodeFrame(name, bytes);
   const lay = wireOf(name);
   const dv = view(bytes);
   for (const f of lay.fields) {
@@ -7592,7 +10196,7 @@ function decodeWire(name, bytes) {
   }
   return out;
 }
-function encodeWire(name, values) { return encodeLayout(wireOf(name), values); }
+function encodeWire(name, values) { return isFrame(name) ? encodeFrame(name, values) : encodeLayout(wireOf(name), values); }
 
 // Variable wire frames (HG-231, e.g. gs_envelope): fixed head, bytes with a declared max whose length is
 // derived from a head field (length = head[field] + add), fixed trailer. Encode sets the length field
@@ -7696,16 +10300,14 @@ function encodeLogRecord(r) {
 function bitNames(f, v) { return Object.keys(f.bits || {}).filter((k) => (Number(v) >> f.bits[k]) & 1); }
 // A field's enum values: its own map, or the named enum it references (f.enum_ref, TABLE.enums).
 function enumOf(f) { return f.enum_ref !== undefined ? TABLE.enums[f.enum_ref].values : (f.enum || {}); }
-function enumName(f, v) { const m = f.mask === undefined ? -1 : f.mask; const e = enumOf(f); return Object.keys(e).find((k) => e[k] === (Number(v) & m)); }
-// Shared meanings (proto/SCHEMA.md): the hard-stop bits of a field, and the rank rule.
-function hardStopMask(f) { return (f.hard_stop || []).reduce((m, b) => m | (1 << f.bits[b]), 0); }
-function hardStops(f, v) { return (f.hard_stop || []).filter((b) => (Number(v) >> f.bits[b]) & 1); }
-// The ack_warning code of a warn bit name, or undefined for a hard stop or an unknown name.
-function ackCode(f, bit) { return (f.ack || {})[bit]; }
-function rank(f, v) { const k = enumName(f, v); return k === undefined ? 0 : (f.rank || {})[k] || 0; }
-function mostSevere(f, values) { return values.length ? values.reduce((best, v) => (rank(f, v) > rank(f, best) ? v : best)) : 0; }
+function enumName(f, v) { const e = enumOf(f); return Object.keys(e).find((k) => e[k] === Number(v)); }
+// A named enum value's attribute (proto/SCHEMA.md, Named enums): its value name, the default for an unknown code.
+function enumAttr(enumName_, attr, code) {
+  const e = TABLE.enums[enumName_], k = Object.keys(e.values).find((n) => e.values[n] === Number(code));
+  return k === undefined ? e.attrs[attr].default : e.table[k][attr];
+}
 function fieldOf(name, field) { return wireOf(name).fields.find((x) => x.name === field); }
 
-const HTG4Msg = { TABLE, DecodeError, decode, encode, decodeMsg, decodeWire, encodeWire, decodeFrame, encodeFrame, decodeLayout, encodeLayout, crc32, decodeLog, encodeLogRecord, bitNames, enumOf, enumName, hardStopMask, hardStops, ackCode, rank, mostSevere, fieldOf };
+const HTG4Msg = { TABLE, DecodeError, decode, encode, decodeMsg, decodeWire, encodeWire, decodeFrame, encodeFrame, decodeLayout, encodeLayout, crc32, decodeLog, encodeLogRecord, bitNames, enumOf, enumName, enumAttr, fieldOf };
 if (typeof module !== "undefined" && module.exports) module.exports = HTG4Msg;
 if (typeof globalThis !== "undefined") globalThis.HTG4Msg = HTG4Msg;

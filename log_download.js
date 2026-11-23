@@ -14,15 +14,9 @@
   const UNLOCK = "8aa1c005-c0de-4b1e-9a11-58414f2d4753";
   const UNLOCK_BYTES = 18;
   const VERSION = 2;
-  const COMMAND_MAGIC = 0x43;
-  const CHUNK_MAGIC = 0x44;
-  const STATUS_MAGIC = 0x53;
-  const CHUNK_HEAD = 12;
-  const CHUNK_CRC = 4;
   const PAYLOAD_MAX = 498;
   const MTU_PREFERRED = 517;
   const STATUS_BYTES = 88;
-  const COMMAND_BYTES = 12;
   const LIST_MAX = 4;
   const OP_LIST = 1;
   const OP_SEND = 2;
@@ -57,74 +51,76 @@
     return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   }
 
-  function parseStatus(buf) {
+  // The generated codec (proto/gen/htg4_msg.js): the browser's HTG4Msg, or the file beside the repo in Node.
+  function codec(M) {
+    if (M) return M;
+    if (globalThis.HTG4Msg) return globalThis.HTG4Msg;
+    if (typeof require === "function") return require("../../../proto/gen/htg4_msg.js");
+    throw new Error("the generated codec is not loaded");
+  }
+
+  function bytesOf(buf) {
     const dv = viewOf(buf);
-    if (dv.byteLength !== STATUS_BYTES) return { err: "status is " + dv.byteLength + " bytes" };
-    if (dv.getUint8(0) !== STATUS_MAGIC) return { err: "not a status" };
+    return new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
+  }
+
+  function parseStatus(buf, M) {
+    const bytes = bytesOf(buf);
+    if (bytes.length !== STATUS_BYTES) return { err: "status is " + bytes.length + " bytes" };
+    let m;
+    try {
+      m = codec(M).decodeWire("trk_ble_status", bytes);
+    } catch (e) {
+      return { err: "not a status: " + String(e.message || e) };
+    }
     const logs = [];
-    const n = Math.min(dv.getUint8(6), LIST_MAX);
+    const n = Math.min(m.logs, LIST_MAX);
     for (let i = 0; i < n; i++) {
       logs.push({
-        logId: dv.getUint32(16 + 4 * i, true),
-        sizeBytes: dv.getUint32(32 + 4 * i, true),
-        startUs: dv.getBigInt64(48 + 8 * i, true),
-        open: (dv.getUint8(80 + i) & LOG_OPEN) !== 0,
-        gpsTime: (dv.getUint8(80 + i) & LOG_GPS_TIME) !== 0,
+        logId: m.log_id[i],
+        sizeBytes: m.size_bytes[i],
+        startUs: m.start_t_us[i],
+        open: (m.log_flags[i] & LOG_OPEN) !== 0,
+        gpsTime: (m.log_flags[i] & LOG_GPS_TIME) !== 0,
       });
     }
     return {
-      version: dv.getUint8(1),
-      state: dv.getUint8(2),
-      radio: dv.getUint8(3),
-      flags: dv.getUint8(4),
-      room: dv.getUint8(5),
-      freeBytes: dv.getUint32(8, true),
-      chunkPayload: dv.getUint16(12, true),
-      attMtu: dv.getUint16(14, true),
+      version: m.version,
+      state: m.state,
+      radio: m.radio,
+      flags: m.flags,
+      room: m.room,
+      freeBytes: m.free_bytes,
+      chunkPayload: m.chunk_payload,
+      attMtu: m.att_mtu,
       logs: logs,
     };
   }
 
-  function parseChunk(buf) {
-    const dv = viewOf(buf);
-    if (dv.byteLength < CHUNK_HEAD + CHUNK_CRC) return { err: "short chunk" };
-    if (dv.getUint8(0) !== CHUNK_MAGIC) return { err: "not a chunk" };
-    const length = dv.getUint16(2, true);
-    if (CHUNK_HEAD + length + CHUNK_CRC !== dv.byteLength) return { err: "truncated chunk" };
-    const payload = new Uint8Array(dv.buffer, dv.byteOffset + CHUNK_HEAD, length);
+  function parseChunk(buf, M) {
+    let m;
+    try {
+      m = codec(M).decodeWire("trk_ble_chunk", bytesOf(buf));
+    } catch (e) {
+      return { err: "not a chunk: " + String(e.message || e) };
+    }
     return {
-      flags: dv.getUint8(1),
-      length: length,
-      logId: dv.getUint32(4, true),
-      offset: dv.getUint32(8, true),
-      crc: dv.getUint32(CHUNK_HEAD + length, true),
-      payload: payload,
+      flags: m.flags,
+      length: m.length,
+      logId: m.log_id,
+      offset: m.offset,
+      crc: m.crc,
+      payload: m.payload,
     };
   }
 
-  function encodeCommand(op, logId, offset) {
-    const out = new Uint8Array(COMMAND_BYTES);
-    const dv = new DataView(out.buffer);
-    dv.setUint8(0, COMMAND_MAGIC);
-    dv.setUint8(1, VERSION);
-    dv.setUint8(2, op);
-    dv.setUint32(4, logId >>> 0, true);
-    dv.setUint32(8, offset >>> 0, true);
-    return out;
+  function encodeCommand(op, logId, offset, M) {
+    return codec(M).encodeWire("trk_ble_command", { op: op, pad0: 0, log_id: logId >>> 0, offset: offset >>> 0 });
   }
 
-  function encodeChunk(logId, offset, flags, payload) {
+  function encodeChunk(logId, offset, flags, payload, M) {
     const body = payload instanceof Uint8Array ? payload : new Uint8Array(payload);
-    const out = new Uint8Array(CHUNK_HEAD + body.length + CHUNK_CRC);
-    const dv = new DataView(out.buffer);
-    dv.setUint8(0, CHUNK_MAGIC);
-    dv.setUint8(1, flags);
-    dv.setUint16(2, body.length, true);
-    dv.setUint32(4, logId >>> 0, true);
-    dv.setUint32(8, offset >>> 0, true);
-    out.set(body, CHUNK_HEAD);
-    dv.setUint32(CHUNK_HEAD + body.length, crc32(body), true);
-    return out;
+    return codec(M).encodeWire("trk_ble_chunk", { flags: flags, log_id: logId >>> 0, offset: offset >>> 0, payload: body, crc: crc32(body) });
   }
 
   // Write the relay's signed 18-byte uplink and read the rocket's one-byte cmd_result. The answer
@@ -346,14 +342,6 @@
     return found;
   }
 
-  function fileName(logId, bytes) {
-    const named = bytes ? nameInLog(bytes) : "";
-    if (named) return named + ".bin";
-    let hex = (logId >>> 0).toString(16);
-    while (hex.length < 8) hex = "0" + hex;
-    return "htg4-log-" + hex + ".bin";
-  }
-
   // The flight review page's address for a log held in this page's memory (a blob: address).
   function reviewAddress(blobUrl) {
     return "flight_review.html#" + blobUrl;
@@ -374,6 +362,56 @@
   const GPS_EPOCH_MS = Date.UTC(1980, 0, 6);
   const GPS_LEAP_S = 18;
   const US_PER_MS = 1000n;
+  const PER_BILLION = 1000000000n;
+  const BOOT_STEP_US = 1000000n; // a restart sets record time back by more than this (flight_log.js)
+  const TIME_MODEL_VALID = 1; // proto/topics/time_model.yaml, flags bit 0
+
+  // A log's GPS start from the page's copy of it, for a log the Tracker lists without one because it
+  // resumed after a reboot (David, 2026-11-22, #592; DESIGN.md, Time: conversion to GPS time happens
+  // when the log is read). The flight header's board time, converted with the newest valid time model
+  // the opening boot recorded, as storage converts it (timemodel::gps_us). The opening boot ends where
+  // record time steps back. null when the copy holds no header yet, or that boot recorded no valid
+  // model. M: the generated codec (proto/gen/htg4_msg.js), the browser's HTG4Msg by default.
+  function startInLog(bytes, M) {
+    M = M || globalThis.HTG4Msg;
+    if (!M || !bytes || bytes.length === 0) return null;
+    let start = null;
+    let prev = null;
+    let model = null;
+    for (const r of M.decodeLog(bytes).records) {
+      if (start === null) {
+        if (r.name === "flight_header") start = prev = r.t_us;
+        continue;
+      }
+      if (r.t_us < prev - BOOT_STEP_US) break;
+      prev = r.t_us;
+      if (r.name === "time_model" && r.values && (r.values.flags & TIME_MODEL_VALID) !== 0) model = r.values;
+    }
+    if (start === null || model === null) return null;
+    const rate = BigInt(model.rate_ppb);
+    const drift = (start / PER_BILLION) * rate + ((start % PER_BILLION) * rate) / PER_BILLION;
+    return start + BigInt(model.gps_offset_us) + drift;
+  }
+
+  // The saved file's name (David, 2026-11-22, #621; DESIGN.md, Time: the page is the one place GPS time
+  // becomes UTC). The log's GPS start, read from the copy (startInLog), gives YYYYMMDD-HHMMSSZ-<board>.
+  // A copy with no start keeps the name the board wrote when the log opened (boot-NNNNNN-<board>), and
+  // without that the log id. M: the generated codec, the browser's HTG4Msg by default.
+  function fileName(logId, bytes, M) {
+    const named = bytes ? nameInLog(bytes) : "";
+    const us = bytes ? startInLog(bytes, M) : null;
+    const board = /^boot-\d+-(.+?)(-\d+)?$/.exec(named);
+    if (us !== null && board) {
+      const d = new Date(GPS_EPOCH_MS + Number(us / US_PER_MS) - GPS_LEAP_S * 1000);
+      const p = function (n, w) { return String(n).padStart(w, "0"); };
+      return p(d.getUTCFullYear(), 4) + p(d.getUTCMonth() + 1, 2) + p(d.getUTCDate(), 2) + "-" + p(d.getUTCHours(), 2) +
+        p(d.getUTCMinutes(), 2) + p(d.getUTCSeconds(), 2) + "Z-" + board[1] + ".bin";
+    }
+    if (named) return named + ".bin";
+    let hex = (logId >>> 0).toString(16);
+    while (hex.length < 8) hex = "0" + hex;
+    return "htg4-log-" + hex + ".bin";
+  }
 
   function esc(t) {
     return String(t).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; });
@@ -385,6 +423,8 @@
   function Session(opts) {
     this.timeZone = opts && opts.timeZone;
     this.locale = opts && opts.locale;
+    this.msg = opts && opts.msg; // the generated codec, for a start read from the copy (startInLog)
+    this.starts = {}; // log id -> {offset, us}: the start read from the copy at that many bytes
     this.status = null;
     this.up = false;
     this.state = "not connected";
@@ -471,6 +511,7 @@
     if (!this.entry(logId)) return null;
     delete this.copies[logId];
     delete this.saved[logId];
+    delete this.starts[logId];
     this.note = "Discard sent for log " + logId;
     return { op: OP_DISCARD, logId: logId, offset: 0 };
   };
@@ -478,12 +519,29 @@
     const r = this.copies[logId];
     if (r) this.saved[logId] = r.offset;
   };
+  // The GPS start read from the page's copy of a log, read again only when the copy has grown.
+  Session.prototype.copyStart = function (logId) {
+    const r = this.copies[logId];
+    if (!r || r.offset === 0) return null;
+    const seen = this.starts[logId];
+    if (seen && seen.offset === r.offset) return seen.us;
+    const us = startInLog(r.bytes(), this.msg);
+    this.starts[logId] = { offset: r.offset, us: us };
+    return us;
+  };
   // A log's start: GPS time shown in the phone's local time once the rocket had a fix, otherwise time
-  // since boot, and not known until storage supplies it (#554).
+  // since boot. Storage gives no start for a log that resumed after a reboot; the page reads it from
+  // its copy after download (David, 2026-11-22, #592).
   Session.prototype.startText = function (l, nowMs) {
-    if (l.startUs === 0n) return "start time not known yet";
-    const ms = Number(l.startUs / US_PER_MS);
-    if (!l.gpsTime) return "started " + Math.round(ms / 60000) + " min after boot";
+    let us = l.startUs;
+    let gps = l.gpsTime;
+    if (us === 0n) {
+      us = this.copyStart(l.logId);
+      if (us === null) return this.checked(l.logId) ? "start time not in the log: no GPS time before the reboot" : "start time after download";
+      gps = true;
+    }
+    const ms = Number(us / US_PER_MS);
+    if (!gps) return "started " + Math.round(ms / 60000) + " min after boot";
     const utc = GPS_EPOCH_MS + ms - GPS_LEAP_S * 1000;
     const day = { year: "numeric", month: "numeric", day: "numeric", timeZone: this.timeZone };
     const same = new Intl.DateTimeFormat(this.locale, day).format(utc) === new Intl.DateTimeFormat(this.locale, day).format(nowMs);
@@ -581,7 +639,7 @@
         const r = session.copies[id];
         if (!r) return;
         if (act === "save") {
-          saveFile(fileName(id, r.bytes()), r.bytes());
+          saveFile(fileName(id, r.bytes(), session.msg), r.bytes());
           session.markSaved(id);
         } else {
           // The flight review page reads the bytes from this page's memory; nothing is stored or uploaded.
@@ -627,6 +685,7 @@
     encodeChunk: encodeChunk,
     Receiver: Receiver,
     nameInLog: nameInLog,
+    startInLog: startInLog,
     fileName: fileName,
     confirmText: confirmText,
     discardText: discardText,

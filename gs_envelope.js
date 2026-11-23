@@ -1,9 +1,8 @@
 /* The ground station side of the phone page (docs/design/web/WEB.md, gs/GS.md). The down envelopes:
- * type 2, the raw LoRa packet and its receive trailer (proto/gs_envelope.yaml, read here by hand because
- * the generated codec has no variable-length layout), type 3, the command report
- * (proto/gs_command_report.yaml) and type 4, the last known packet (proto/gs_last_packet.yaml), both
- * through the generated codec. The up messages the page writes: the command request, the phone's time
- * and its location, all through the generated codec. GsLink is the one connection to the ground station,
+ * type 2, the raw LoRa packet and its receive trailer (proto/gs_envelope.yaml), type 3, the command report
+ * (proto/gs_command_report.yaml) and type 4, the last known packet (proto/gs_last_packet.yaml), all
+ * through the generated codec. The up messages the page writes (the command request, the phone's time
+ * and its location) go through it too. GsLink is the one connection to the ground station,
  * and Viewer turns the last envelope, packet and report into the text of each page region and the taps
  * into requests. The LoRa packet is decoded by proto/gen/htg4_msg.js (HTG4Msg.decodeWire); the viewer
  * reads fields by name through that codec's table.
@@ -15,7 +14,6 @@
   const TYPE_COMMAND = 3;
   const TYPE_LAST = 4;
   const HEADER = 4;
-  const TRAILER = 12;
   const AGE_NONE = 0xffff;
   const CS_PER_S = 100;
   // The pad downlink period is 5 s; a packet older than two periods is shown as stale.
@@ -43,20 +41,23 @@
     const len = dv.getUint16(2, true);
     if (magic !== MAGIC) return { err: "bad envelope magic 0x" + magic.toString(16) };
     if (HEADER + len > dv.byteLength) return { err: "truncated envelope, len " + len };
-    if (type === TYPE_COMMAND) return parseCommand(Msg, dv);
+    if (type === TYPE_COMMAND) return parseCommand(Msg, dv, len);
     if (type === TYPE_LAST) return parseLast(Msg, dv);
     if (type !== TYPE_RAW_LORA) return { err: "envelope type " + type + " not handled", skip: true };
-    if (len < TRAILER) return { err: "type 2 len " + len + " < " + TRAILER };
-    const pktLen = len - TRAILER;
-    const t = HEADER + pktLen;
+    let m;
+    try {
+      m = Msg.decodeWire("gs_envelope", bytesOf(dv, 0, HEADER + len));
+    } catch (e) {
+      return { err: "gs_envelope: " + String(e.message || e) };
+    }
     return {
-      packet: bytesOf(dv, HEADER, pktLen),
-      rssiDbm: dv.getInt16(t, true),
-      snrDb: dv.getInt16(t + 2, true) / 4,
-      ageS: dv.getUint16(t + 4, true) === AGE_NONE ? null : dv.getUint16(t + 4, true) / CS_PER_S,
-      rxOk: dv.getUint16(t + 6, true),
-      rxErr: dv.getUint16(t + 8, true), // CRC + LoRa header errors (one count)
-      rxRejected: dv.getUint16(t + 10, true),
+      packet: m.pkt,
+      rssiDbm: m.rssi_dbm,
+      snrDb: m.snr_qdb / 4,
+      ageS: m.age_cs === AGE_NONE ? null : m.age_cs / CS_PER_S,
+      rxOk: m.rx_ok,
+      rxErr: m.rx_err, // CRC + LoRa header errors (one count)
+      rxRejected: m.rx_rejected,
     };
   }
 
@@ -72,7 +73,11 @@
   }
 
   // Type 3: the relay's one command hold (proto/gs_command_report.yaml).
-  function parseCommand(Msg, dv) {
+  // Version 1 of the report had len 14 and a channel byte; this page reads version 2 only, so an older ground
+  // station's report is refused rather than read at the wrong offsets.
+  const V1_COMMAND_LEN = 14;
+  function parseCommand(Msg, dv, len) {
+    if (len === V1_COMMAND_LEN) return { err: "command report version 1 (ground station firmware is older than this page)" };
     const d = decodePrefix(Msg, "gs_command_report", dv);
     if (d.err) return { err: d.err };
     const m = d.msg;
@@ -81,7 +86,6 @@
     return { command: {
       state: Msg.enumName(f, m.state) || "state " + m.state,
       cmd: m.cmd,
-      channel: m.channel,
       cmdNumber: m.cmd_number,
       code: m.code,
       result: m.result,
@@ -131,7 +135,7 @@
   function encodeIntent(Msg, intent) {
     const cmd = Msg.fieldOf("lora_uplink", "cmd").enum[intent.cmd];
     if (cmd === undefined) throw new Error("no uplink command " + intent.cmd);
-    return encodeUp(Msg, "gs_command_request", { cmd: cmd, channel: intent.channel || 0, code: intent.code || 0, tap: intent.tap & 0xff });
+    return encodeUp(Msg, "gs_command_request", { cmd: cmd, code: intent.code || 0, tap: intent.tap & 0xff });
   }
 
   // The phone's clock time (proto/gs_phone_time.yaml), written on each connect (GS.md, Inputs).
@@ -306,25 +310,58 @@
   const WEAK_SNR_DB = -7.5;
   const WEAK_RSSI_DBM = -115;
   const INT32_MIN = -2147483648;
-  // Display names for the warn bits and the fault_armed reasons (proto/lora_packet.yaml). Which bits
-  // are hard stops, the bit numbers and the reason numbers come from the generated codec.
-  const WARN = {
-    no_gps: "No GPS fix",
-    baro_fault: "Baro fault",
-    log_warn: "Log space low",
-    log_block: "Log not recording (full, held for download, or fault)",
-    batt_warn: "Battery low or unknown",
-    batt_block: "Battery too low",
-    fault_armed: "Fault while armed",
+  // Display names for the health items (proto/health.yaml, enum health_item). Each item's level and its
+  // class in each mission list (show, ack or block) come from the generated codec's table, not from here.
+  const ITEM = {
+    gps_not_reported: "GPS not reported",
+    gps_poor_fix: "GPS poor",
+    gps_no_3d_fix: "GPS no 3D",
+    gps_receiver_faulted: "GPS fault",
+    baro_not_reported: "Baro not reported",
+    baro_stale: "Baro reading stale",
+    baro_faulted: "Baro fault",
+    baro_never_sampled: "Baro never sampled",
+    logger_not_reported: "Log not reported",
+    logger_room_below_full_rate: "Log low rate",
+    logger_room_short: "Log space short",
+    logger_no_log_open: "Log not recording",
+    logger_flash_faulted: "Flash fault",
+    lora_not_reported: "LoRa not reported",
+    lora_radio_faulted: "LoRa fault",
+    lora_send_failing: "LoRa sends failing",
+    pack_not_reported: "Battery not reported",
+    pack_below_warning: "Battery low (warning)",
+    pack_low: "Battery too low to fly",
+    supervisor_not_reported: "Supervisor not reported",
+    supervisor_task_missed: "A task stopped checking in",
+    supervisor_critical_down: "Critical task down, resets stopped",
+    link_not_reported: "Guide link not reported",
+    link_guide_degraded: "Guide degraded",
+    link_guide_faulted: "Guide faulted",
+    link_down: "Guide link down",
+    flight_not_reported: "Flight not reported",
+    flight_fault_armed_link_lost: "Fault while armed: link lost 60 s",
+    flight_fault_armed_xiao_restarted: "Fault while armed: XIAO restarted",
+    flight_fault_armed_guide_restarted: "Fault while armed: Guide restarted",
+    ble_not_reported: "Bluetooth not reported",
+    ble_off: "Bluetooth off",
+    ble_advertising: "Bluetooth advertising",
+    ble_connected: "Bluetooth connected",
   };
-  // One reason number arrives, the most severe by the rocket's rank. The page shows its text.
-  const FAULT_REASON = { link_lost: "Link lost 60 s", guide_restarted: "Guide restarted", xiao_restarted: "XIAO restarted" };
-  // fault_armed is shown only before launch (GO-NOGO); the rocket clears it at launch detection.
+  // Fault while armed is flight's own items, one per reason, each with its own ack. The page shows the reason text.
+  const FAULT_REASON = {
+    flight_fault_armed_link_lost: "Link lost 60 s",
+    flight_fault_armed_xiao_restarted: "XIAO restarted",
+    flight_fault_armed_guide_restarted: "Guide restarted",
+  };
+  // The battery's own items: the voltage row says which one is active.
+  const PACK = { pack_below_warning: { text: "below warning level", icon: "warn" }, pack_low: { text: "too low", icon: "stop" } };
+  // Fault while armed is shown only before launch (GO-NOGO); the rocket clears it at launch detection.
   const BEFORE_LAUNCH = { boot: true, safe: true, armed: true };
   // A launch while safe flies these states with the armed flag clear, and pyro stays locked out for
   // that whole flight (David, 2026-11-16). The page says so beside the state.
   const IN_FLIGHT = { boost: true, descent: true };
-  // The one state list (proto/states.yaml), packet v5.
+  // The one state list (proto/states.yaml), packet v6.
   const STATE = {
     boot: { word: "STARTING", sub: "booting", tone: "idle", text: "starting up" },
     safe: { word: "SAFE", sub: "on pad, not armed", tone: "safe", text: "pad safe" },
@@ -378,11 +415,13 @@
     moving: { text: "refused, the rocket is moving", next: "Hold the rocket still for 10 s, then tap again." },
     wrong_path: { text: "refused, not valid on this path", next: "Unlock over Bluetooth or USB, not LoRa." },
     no_beeper: { text: "refused, no beeper on this rocket", next: "Use Turn on rocket Bluetooth instead." },
+    unknown_option: { text: "refused, this Tracker doesn't know that option", next: "Update the Tracker to the ground station's version, then tap again." },
   };
   const ICON = {
     ok: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5l5 5L20 6.5" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     warn: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3L22.5 21h-21z" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round"/><path d="M12 10v5M12 17.6v.4" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/></svg>',
     stop: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2.5h8l5.5 5.5v8L16 21.5H8L2.5 16V8z" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round"/><path d="M8 8l8 8M16 8l-8 8" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/></svg>',
+    info: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="2.6"/><path d="M12 11v6M12 7.2v.4" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/></svg>',
     clock: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="2.6"/><path d="M12 6.5V12l4 2.5" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   };
 
@@ -446,7 +485,7 @@
     if (VIEWS.indexOf(name) >= 0) this.view = name;
     return this.view;
   };
-  // A tap on a page button. Returns the intent to write ({ cmd, channel, code, tap }), or null
+  // A tap on a page button. Returns the intent to write ({ cmd, code, tap }), or null
   // when the tap only changes what the page shows (the Arm confirm step). tapByte is
   // the page's own byte for this tap (1-255); the relay echoes it so the page can tell its own
   // refused tap from another phone's.
@@ -504,13 +543,13 @@
         intent = { cmd: "unlock", via: "rocket-ble" };
       }
     } else if (name === "ack") {
-      // One ack_warning per tap, with the code the format file gives that warn bit (warn.ack).
-      // A hard stop or a bit the file does not name has no code, so nothing is sent.
-      tap.label = "Ack " + (WARN[arg] || arg);
-      const code = this.Msg.ackCode(this.field("warn"), arg);
-      if (code === undefined) {
+      // One ack_warning per tap. The code is the item byte (proto/health.yaml). An item whose class in the
+      // list the packet's flags pick is not ack, or one the table does not name, takes no ack: nothing is sent.
+      tap.label = "Ack " + (ITEM[arg] || arg);
+      const code = this.Msg.TABLE.enums.health_item.values[arg];
+      if (code === undefined || this.itemClass(code) !== "ack") {
         tap.status = "not_sent";
-        tap.error = "this warning has no ack code";
+        tap.error = "this item takes no ack";
       } else {
         intent = { cmd: "ack_warning", code: code };
       }
@@ -648,7 +687,10 @@
     const name = this.cmdName(c.cmd);
     const known = CMD[name];
     if (!known) return { label: "Command " + c.cmd, doing: "sending command " + c.cmd };
-    if (name === "ack_warning") return { label: "Ack code 0x" + c.code.toString(16).padStart(4, "0"), doing: "acking" };
+    if (name === "ack_warning") {
+      const item = this.Msg.enumName(this.field("health_items"), c.code);
+      return { label: "Ack " + (ITEM[item] || "item 0x" + c.code.toString(16).padStart(2, "0")), doing: "acking" };
+    }
     if (name === "retrieval_profile") {
       const prof = PROFILES.find(function (x) { return x.number === c.code; });
       return { label: "Retrieval profile " + (prof ? prof.label : "number " + c.code), doing: known.doing };
@@ -732,39 +774,49 @@
     if (fl.sim) return [{ kind: "sim", text: "SIM" }];
     return [];
   };
-  // fault_armed: the rocket stays armed and advises a disarm. An ack clears the banner, not the fault.
-  Viewer.prototype.faultArmed = function () {
-    const bit = this.field("warn").bits.fault_armed;
-    const on = !!this.pkt && !!((this.pkt.warn >> bit) & 1) && !!BEFORE_LAUNCH[this.rocketState().state];
-    let reason = "";
-    if (on) {
-      const f = this.field("fault_armed_reason");
-      const name = this.Msg.enumName(f, this.pkt.fault_armed_reason);
-      // Reason none with the bit set: no reason is shown, and none is made up.
-      if (name !== "none") reason = FAULT_REASON[name] || "Reason " + (this.pkt.fault_armed_reason & f.mask) + " (not known to this page)";
-    }
-    return { on: on, acked: on && !!((this.pkt.warn_acked >> bit) & 1), reason: reason };
-  };
-  Viewer.prototype.warnings = function () {
-    const out = { hard: [], warn: [] };
+  // The mission list the rocket applies (flags bit guide_installed), and an item's class in it, from the
+  // generated codec's table. An item the table does not name reads as its default: faulted, block.
+  Viewer.prototype.itemList = function () { return this.bits("flags").guide_installed ? "guide" : "no_guide"; };
+  Viewer.prototype.itemClass = function (code) { return this.Msg.enumAttr("health_item", this.itemList(), code); };
+  // The health items in the packet, most severe first, as the health board sent them. noData: the board
+  // has not published (more set with every item 0), never "all clear". more: the board lists more than fit.
+  Viewer.prototype.healthItems = function () {
+    const out = { items: [], more: false, noData: false };
     if (!this.pkt) return out;
-    const f = this.field("warn");
-    const hard = this.Msg.hardStops(f, this.pkt.warn);
-    const names = {};
-    Object.keys(f.bits).forEach(function (k) { names[f.bits[k]] = k; });
-    for (let bit = 0; bit < 16; bit++) {
-      if (!((this.pkt.warn >> bit) & 1)) continue;
-      const known = WARN[names[bit]];
-      const item = {
-        bit: bit,
-        key: names[bit],
-        name: known || "Code " + bit + " (not known to this page)",
-        known: !!known,
-        acked: !!((this.pkt.warn_acked >> bit) & 1),
-      };
-      (hard.indexOf(names[bit]) >= 0 ? out.hard : out.warn).push(item);
-    }
+    const marks = this.bits("health_marks");
+    const f = this.field("health_items");
+    const self = this;
+    this.pkt.health_items.forEach(function (code, i) {
+      if (code === 0) return;
+      const key = self.Msg.enumName(f, code);
+      const known = key !== undefined && ITEM[key] !== undefined;
+      out.items.push({
+        code: code,
+        key: key,
+        name: known ? ITEM[key] : "Item 0x" + code.toString(16).toUpperCase().padStart(2, "0") + " (not known to this page)",
+        known: known,
+        cls: self.itemClass(code),
+        level: self.Msg.enumAttr("health_item", "level", code),
+        acked: !!marks["acked_" + i],
+      });
+    });
+    out.more = !!marks.more && out.items.length > 0;
+    out.noData = !!marks.more && out.items.length === 0;
     return out;
+  };
+  // Fault while armed: flight's own items, each with its own ack. The rocket stays armed and advises a
+  // disarm. An ack clears that item's banner line, not the fault.
+  Viewer.prototype.faultArmed = function () {
+    const items = !this.pkt || !BEFORE_LAUNCH[this.rocketState().state] ? [] :
+      this.healthItems().items.filter(function (x) { return FAULT_REASON[x.key] !== undefined; });
+    items.forEach(function (x) { x.reason = FAULT_REASON[x.key]; });
+    return { on: items.length > 0, items: items, unacked: items.filter(function (x) { return !x.acked; }) };
+  };
+  // The GO view's lists: hard stops (class block), warnings (class ack) and items shown only (class show).
+  Viewer.prototype.warnings = function () {
+    const h = this.healthItems();
+    const by = function (cls) { return h.items.filter(function (x) { return x.cls === cls; }); };
+    return { hard: by("block"), warn: by("ack"), shown: by("show"), more: h.more, noData: h.noData };
   };
 
   Viewer.prototype.headHtml = function (nowMs) {
@@ -796,10 +848,11 @@
     return out;
   };
   Viewer.prototype.bannersHtml = function () {
+    // One banner while any fault-while-armed item is not acked, with a reason line for each one not acked.
     const fa = this.faultArmed();
-    return (fa.on && !fa.acked ? '<div class="banner b-fault" role="alert"><div class="what">' + ICON.stop +
+    return (fa.unacked.length ? '<div class="banner b-fault" role="alert"><div class="what">' + ICON.stop +
       "<span>FAULT WHILE ARMED: DISARM ADVISED</span></div>" +
-      (fa.reason ? '<div class="reason">' + esc(fa.reason) + "</div>" : "") + "</div>" : "") + this.banners().map(function (b) {
+      fa.unacked.map(function (x) { return '<div class="reason">' + esc(x.reason) + "</div>"; }).join("") + "</div>" : "") + this.banners().map(function (b) {
       return '<div class="banner b-' + b.kind + '" role="status">' + esc(b.text) + "</div>";
     }).join("");
   };
@@ -851,12 +904,12 @@
   };
   // Values the packet sends when the health board has not published (proto/lora_packet.yaml): shown as no data.
   const NO_VBAT = 0;
-  const NO_HEALTH = 0xff;
   const NO_GUIDE_AGE = 0xffff;
-  Viewer.prototype.battText = function () {
-    if (this.pkt.vbat_dv === NO_VBAT) return "no data";
-    const low = Object.keys(this.bits("batt"));
-    return (this.pkt.vbat_dv / 10).toFixed(1) + " V" + (low.length ? ", " + low.join(", ").replace(/_/g, " ") : "");
+  // The battery row: the pack voltage with the pack's own item (below warning level, too low), if one is listed.
+  Viewer.prototype.battRow = function () {
+    const pack = this.healthItems().items.map(function (x) { return PACK[x.key]; }).filter(function (x) { return x; })[0];
+    if (this.pkt.vbat_dv === NO_VBAT) return row("Battery", "no data" + (pack ? ", " + pack.text : ""), pack ? pack.icon : "");
+    return row("Battery", (this.pkt.vbat_dv / 10).toFixed(1) + " V" + (pack ? ", " + pack.text : ""), pack ? pack.icon : "ok");
   };
   // The GPS height is a fix's, or the last fix's while fix_stale; otherwise the packet sends 0, which is no data.
   Viewer.prototype.gpsHeightText = function () {
@@ -894,21 +947,27 @@
     const old = p && (known.stale || !known.bleUp) ? '<p class="note">Link lost. The lines below are the last known.</p>' : "";
     if (this.isGo()) {
       const w = this.warnings();
-      const none = '<div class="item none"><span class="name">' + (p ? "none" : "unknown, no packet yet") + "</span></div>";
+      const none = '<div class="item none"><span class="name">' + (!p ? "unknown, no packet yet" : w.noData ? "no data, the health board has not reported" : "none") + "</span></div>";
+      const count = function (list) { return p && !w.noData ? list.length : undefined; };
       return old + card("2. Rocket",
         row("State", st.text) +
         row("Retrieval latch", p ? (fl.retrieval_latch ? "ON" : "off") : "unknown", fl.retrieval_latch ? "warn" : "") +
         row("Sim mode", p ? (fl.sim ? "ON" : "off") : "unknown", fl.sim ? "warn" : "")) +
-        card("3. Hard stops", "", p ? w.hard.length : undefined) +
+        card("3. Hard stops", "", count(w.hard)) +
         (w.hard.map(function (h) {
           return '<div class="item stop">' + ICON.stop + '<span class="name">' + esc(h.name) + '</span><span class="tag">blocks arming</span></div>';
         }).join("") || none) +
-        card("4. Warnings", "", p ? w.warn.length : undefined) +
+        card("4. Warnings", "", count(w.warn)) +
         (w.warn.map(function (x) {
           if (x.acked) return '<div class="item acked">' + ICON.ok + '<span class="name">' + esc(x.name) + '</span><span class="tag">acked</span></div>';
           return '<div class="item warn">' + ICON.warn + '<span class="name">' + esc(x.name) + "</span>" +
             (x.known ? '<button type="button" class="ack" data-press="ack" data-arg="' + esc(x.key) + '">Ack</button>' : '<span class="tag">not acked</span>') + "</div>";
         }).join("") || none) +
+        // Items the table shows only: listed, with no ack, and they do not stop Arm.
+        w.shown.map(function (x) {
+          return '<div class="item shown">' + ICON.info + '<span class="name">' + esc(x.name) + '</span><span class="tag">shown</span></div>';
+        }).join("") +
+        (w.more ? '<p class="note">The rocket lists more items than this packet shows.</p>' : "") +
         // The rocket's own answer: flags bit ready_to_arm, set when an Arm sent now would
         // work. The page shows it on the line and on the button and never works it out. The button is
         // not disabled by the page.
@@ -922,14 +981,15 @@
     if (st.state === "armed") {
       const pos = this.posText();
       const fa = this.faultArmed();
-      const fault = !fa.on ? "" : card("Fault while armed", "") + (fa.acked ?
-        '<div class="item acked">' + ICON.ok + '<span class="name">' + esc(fa.reason || "Disarm advised") + '</span><span class="tag">acked</span></div>' :
-        '<div class="item stop">' + ICON.stop + '<span class="name">' + esc(fa.reason || "Disarm advised") + "</span>" +
-        '<button type="button" class="ack" data-press="ack" data-arg="fault_armed">Ack</button></div>') +
-        '<p class="note">Disarm advised. The rocket stays armed until it is told to disarm.</p>';
+      const fault = !fa.on ? "" : card("Fault while armed", "") + fa.items.map(function (x) {
+        return x.acked ?
+          '<div class="item acked">' + ICON.ok + '<span class="name">' + esc(x.reason) + '</span><span class="tag">acked</span></div>' :
+          '<div class="item stop">' + ICON.stop + '<span class="name">' + esc(x.reason) + "</span>" +
+          '<button type="button" class="ack" data-press="ack" data-arg="' + esc(x.key) + '">Ack</button></div>';
+      }).join("") + '<p class="note">Disarm advised. The rocket stays armed until it is told to disarm.</p>';
       return old + fault + card("Rocket",
         row("State", st.text) + row("Altitude", p.alt_agl_m.toFixed(0) + " m above ground") +
-        row("GPS", this.gpsText(), fl.gps_valid ? "ok" : "warn") + row("Battery", this.battText(), p.vbat_dv === NO_VBAT ? "" : p.batt ? "warn" : "ok") +
+        row("GPS", this.gpsText(), fl.gps_valid ? "ok" : "warn") + this.battRow() +
         row(this.posLabel(fl), pos ? pos.replace(",", ", ") : "no fix seen yet", pos && fl.fix_stale ? "warn" : "")) +
         card("Radio", row("Rocket listens", p.next_rx_ds === 65535 ? "none scheduled" : (p.next_rx_ds / 10).toFixed(1) + " s after each packet") +
           row("Keepalive", this.keepaliveText(nowMs), this.keepalive.error ? "warn" : "")) +
@@ -962,8 +1022,10 @@
     const fl = this.bits("flags");
     const pos = this.posText();
     const up = -p.vz_n_mps;
-    const faults = Object.keys(this.bits("health"));
-    const noHealth = p.health === NO_HEALTH;
+    const h = this.healthItems();
+    const worst = h.items.some(function (x) { return x.level === "faulted"; }) ? "stop" : h.items.some(function (x) { return x.level === "degraded"; }) ? "warn" : "ok";
+    const healthText = h.noData ? "no data" : h.items.length ? h.items.map(function (x) { return x.name + (x.acked ? " (acked)" : ""); }).join(", ") +
+      (h.more ? ", and more items than this packet shows" : "") : "none";
     const step = RETRIEVAL_STEP[(p.flags >> 11) & 7] || "step " + ((p.flags >> 11) & 7);
     const cont = [1, 2, 3, 4].map(function (n) { return n + " " + CONT[(p.pyro_cont >> (2 * n - 2)) & 3]; }).join(", ");
     let pin = '<div class="row"><span class="k">Position</span><span class="v">no fix seen yet</span></div>';
@@ -984,8 +1046,8 @@
         row("Retrieval latch", fl.retrieval_latch ? "ON" : "off") + row("Step", step) +
         row("Rocket Bluetooth", fl.ble_on ? "ON" : "off")) + this.findHtml(st, fl) + this.profileHtml(st) +
       card("Health",
-        row("Sensor faults", noHealth ? "no data" : faults.length ? faults.join(", ").replace(/_/g, " ") : "none", noHealth ? "" : faults.length ? "stop" : "ok") +
-        row("Battery", this.battText(), p.vbat_dv === NO_VBAT ? "" : p.batt ? "warn" : "ok") +
+        row("Health items", healthText, h.noData ? "" : worst) +
+        this.battRow() +
         row("Guide data", fl.guide_stale ? "stale, " + (p.guide_age_ds === NO_GUIDE_AGE ? "age unknown" : (p.guide_age_ds / 10).toFixed(1) + " s old") : "current", fl.guide_stale ? "warn" : "ok") +
         (fl.altimeter_only ? row("Mode", "altimeter only", "warn") : "") +
         (fl.warm_restart ? row("Restart", "restarted in flight", "warn") : "")) +
@@ -1040,7 +1102,9 @@
       if (f.bits) {
         const names = Msg.bitNames(f, v);
         t = "0x" + Number(v).toString(16) + (names.length ? " [" + names.join(", ") + "]" : "");
-      } else if (f.enum) t = String(Msg.enumName(f, v) || v);
+      } else if (Array.isArray(v)) {
+        t = v.map(function (x) { return x === 0 ? "0" : f.enum || f.enum_ref !== undefined ? Msg.enumName(f, x) || "0x" + x.toString(16) : String(x); }).join(", ");
+      } else if (f.enum || f.enum_ref !== undefined) t = String(Msg.enumName(f, v) || v);
       else t = (typeof v === "number" && !Number.isInteger(v) ? v.toFixed(2) : String(v)) + (f.unit && f.unit !== "1" ? " " + f.unit : "");
       return row(f.name, t);
     }).join("");
