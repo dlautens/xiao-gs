@@ -24,7 +24,8 @@
     .pin { background: var(--flight); color: #fff; padding-block: 12px 14px; border-radius: 0 0 18px 18px; }
     .eyebrow { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
     .eyebrow a { color: #fff; }
-    .word { font-size: 58px; font-weight: 800; letter-spacing: .01em; line-height: 1.05; margin-top: 4px; }
+    .word { font-size: 58px; font-weight: 800; letter-spacing: .01em; line-height: 1.05; margin-top: 4px; overflow-wrap: normal; }
+    body.nolog { padding-bottom: env(safe-area-inset-bottom, 0px); }
     .sub { font-size: 18px; font-weight: 600; }
     .logname { font-size: 14px; margin-top: 4px; opacity: .85; font-family: ui-monospace, Menlo, Consolas, monospace; }
     .banner { margin-top: 8px; padding: 6px 8px; border-radius: 12px; text-align: center; font-weight: 900; color: #fff; background: var(--sim); font-size: 22px; letter-spacing: .2em; text-indent: .2em; }
@@ -87,11 +88,11 @@
     input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
   </style>
 </head>
-<body>
+<body class="nolog">
   <header class="pin gutter">
     <div class="eyebrow"><span>Flight review</span><a href="index.html">Control page</a></div>
-    <div class="word" id="fr-apogee">&nbsp;</div>
-    <div class="sub" id="fr-when"></div>
+    <div class="word" id="fr-apogee">No log open</div>
+    <div class="sub" id="fr-when">Open a saved log to see the flight.</div>
     <div class="logname" id="fr-name"></div>
   </header>
   <main class="gutter">
@@ -99,17 +100,17 @@
     <div class="banner" id="fr-sim" hidden>SIM</div>
     <div class="btns">
       <label class="btn" for="fr-file">Open a log file<input type="file" id="fr-file"></label>
-      <button type="button" id="fr-share">Share picture</button>
+      <button type="button" id="fr-share" hidden>Share picture</button>
       <!-- demo-flight-log.bin is written by tools/web-mirror.sh into the public copy; it is not in this folder. -->
       <a class="btn quiet" href="demo-flight-log.bin" download>Download a demo log</a>
     </div>
     <p class="note" id="fr-filenote"></p>
-    <div class="seg" role="group" aria-label="View">
+    <div class="seg" id="fr-views" role="group" aria-label="View" hidden>
       <button type="button" id="fr-v-flight" class="on" aria-pressed="true">Flight</button>
       <button type="button" id="fr-v-diag" aria-pressed="false">Diagnostics</button>
     </div>
 
-    <div class="stack" id="fr-flight">
+    <div class="stack" id="fr-flight" hidden>
       <div class="tiles" id="fr-tiles"></div>
       <p class="note" id="fr-navnote" hidden>This log has no navigation records, so height and speed here come from the barometer.</p>
 
@@ -177,7 +178,7 @@
     </div>
   </main>
 
-  <div id="fr-bar" class="gutter">
+  <div id="fr-bar" class="gutter" hidden>
     <div id="fr-progwrap"><div id="fr-prog"></div></div>
     <div class="barrow">
       <button type="button" id="fr-play">Play</button>
@@ -186,13 +187,13 @@
     </div>
   </div>
 
-  <!-- Generated codec (proto/gen/htg4_msg.js) and the log reader, served beside this page. -->
-  <script src="htg4_msg.js?v=55135dda"></script>
-  <script src="flight_log.js?v=55135dda"></script>
-  <script src="flight_review_demo.js?v=55135dda"></script>
-  <script src="flight_review.js?v=55135dda"></script>
+  <!-- Generated codec (proto/gen/htg4_msg.js) and the log reader, served beside this page.
+       Nothing is drawn until a log is opened. -->
+  <script src="htg4_msg.js?v=3444b694"></script>
+  <script src="flight_log.js?v=3444b694"></script>
+  <script src="flight_review.js?v=3444b694"></script>
   <script>
-    FlightReview.mount(FlightReviewDemo.demoFlight());
+    FlightReview.watchFile();
     FlightReview.openFromAddress();
   </script>
 </body>

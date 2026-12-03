@@ -1,5 +1,5 @@
 /* The ground station side of the phone page (docs/design/web/WEB.md, gs/GS.md). The down envelopes:
- * type 2, the raw LoRa packet and its receive trailer (proto/gs_envelope.yaml), type 3, the command report
+ * type 6, the raw LoRa packet and its receive trailer (proto/gs_envelope.yaml), type 3, the command report
  * (proto/gs_command_report.yaml) and type 4, the last known packet (proto/gs_last_packet.yaml), all
  * through the generated codec. The up messages the page writes (the command request, the phone's time
  * and its location) go through it too. GsLink is the one connection to the ground station,
@@ -10,13 +10,17 @@
 (function () {
   "use strict";
   const MAGIC = 0x47;
-  const TYPE_RAW_LORA = 2;
+  const TYPE_RAW_LORA = 6;
+  const TYPE_RAW_LORA_V2 = 2; // the type 2 envelope, age in centiseconds: older ground station firmware (#327)
   const TYPE_COMMAND = 3;
   const TYPE_LAST = 4;
+  const TYPE_BUILD = 5;
   const HEADER = 4;
   const AGE_NONE = 0xffff;
   const CS_PER_S = 100;
-  // The pad downlink period is 5 s; a packet older than two periods is shown as stale.
+  const DS_PER_S = 10;
+  const NEXT_UNKNOWN = 0xffff;
+  // A packet that announces no next one (next_tx_ds unknown) is stale after two pad periods of 5 s.
   const STALE_AFTER_S = 10;
 
   function viewOf(buf) {
@@ -43,6 +47,8 @@
     if (HEADER + len > dv.byteLength) return { err: "truncated envelope, len " + len };
     if (type === TYPE_COMMAND) return parseCommand(Msg, dv, len);
     if (type === TYPE_LAST) return parseLast(Msg, dv);
+    if (type === TYPE_BUILD) return parseBuild(Msg, dv);
+    if (type === TYPE_RAW_LORA_V2) return { err: "packet envelope type 2 (ground station firmware is older than this page)" };
     if (type !== TYPE_RAW_LORA) return { err: "envelope type " + type + " not handled", skip: true };
     let m;
     try {
@@ -54,7 +60,7 @@
       packet: m.pkt,
       rssiDbm: m.rssi_dbm,
       snrDb: m.snr_qdb / 4,
-      ageS: m.age_cs === AGE_NONE ? null : m.age_cs / CS_PER_S,
+      ageS: m.age_ds === AGE_NONE ? null : m.age_ds / DS_PER_S,
       rxOk: m.rx_ok,
       rxErr: m.rx_err, // CRC + LoRa header errors (one count)
       rxRejected: m.rx_rejected,
@@ -96,6 +102,16 @@
     } };
   }
 
+  // Type 5: the ground station's firmware version and build ID, sent once when this page subscribes
+  // (proto/gs_build.yaml).
+  function parseBuild(Msg, dv) {
+    const d = decodePrefix(Msg, "gs_build", dv);
+    if (d.err) return { err: d.err };
+    const m = d.msg;
+    const text = String.fromCharCode.apply(null, Array.from(m.build_id).filter(function (c) { return c !== 0; }));
+    return { build: { version: m.fw_major + "." + m.fw_minor + "." + m.fw_patch, id: text } };
+  }
+
   // Type 4: the last known packet with its two stamps in the phone's clock (proto/gs_last_packet.yaml).
   // A stamp that is not known is null; no time is made up.
   function parseLast(Msg, dv) {
@@ -133,11 +149,21 @@
   // lora_uplink command name from the generated codec. The page does not sign and does not pick a
   // number; tap is the page's own byte.
   function encodeIntent(Msg, intent) {
-    const cmd = Msg.fieldOf("lora_uplink", "cmd").enum[intent.cmd];
+    const cmd = Msg.enumOf(Msg.fieldOf("lora_uplink", "cmd"))[intent.cmd];
     if (cmd === undefined) throw new Error("no uplink command " + intent.cmd);
+    // The ground station sends only the commands proto says LoRa takes (lora_uplink_cmd, proto/lora_uplink.yaml).
+    if (Msg.enumAttr("lora_uplink_cmd", "on_lora", cmd) !== "takes") throw new Error("LoRa does not take " + intent.cmd);
     return encodeUp(Msg, "gs_command_request", { cmd: cmd, code: intent.code || 0, tap: intent.tap & 0xff });
   }
 
+  // Forget all but this one, for the ground station's up characteristic (proto/gs_forget_others.yaml).
+  function encodeForgetOthers(Msg) {
+    return encodeUp(Msg, "gs_forget_others", {});
+  }
+  function forgetOthersText() {
+    return "Forget every other phone paired with the ground station? This phone stays paired; the others need the PIN again. " +
+      "The Tracker's phones are not changed.";
+  }
   // The phone's clock time (proto/gs_phone_time.yaml), written on each connect (GS.md, Inputs).
   function encodePhoneTime(Msg, phoneMs) {
     return encodeUp(Msg, "gs_phone_time", { phone_ms: Math.round(phoneMs) });
@@ -242,6 +268,11 @@
     this.writing = done;
     return done;
   };
+  // Forget all but this one (proto/gs_forget_others.yaml, #762): the ground station clears its own bonds but
+  // this phone's. Nothing goes over LoRa. Resolves "" when the ground station took it, else the reason.
+  GsLink.prototype.forgetOthers = function () {
+    return this.write(encodeForgetOthers(this.Msg));
+  };
   // One command request. The relay holds it, signs it and retries it; the page does not resend.
   GsLink.prototype.request = function (intent) {
     return this.write(encodeIntent(this.Msg, intent));
@@ -251,23 +282,6 @@
     if (!this.connected() || !this.fix.due(nowMs)) return null;
     return this.write(encodePhoneLocation(this.Msg, this.fix.take(nowMs)));
   };
-  // The rocket-found unlock (channels.md, Commands): the relay signs it and hands back the signed bytes on
-  // the up characteristic, read once, and not on LoRa; the page writes them to the Tracker and resolves
-  // with the Tracker's one-byte answer. tracker is log_download.js's Tracker.
-  GsLink.prototype.unlockTo = function (tracker, intent) {
-    const ch = this.up;
-    if (!ch || !this.connected()) return Promise.reject(new Error("phone not connected to the ground station"));
-    const bytes = encodeIntent(this.Msg, intent);
-    const signed = this.writing.then(function () {
-      return ch.writeValueWithResponse ? ch.writeValueWithResponse(bytes) : ch.writeValue(bytes);
-    }).then(function () { return ch.readValue(); });
-    this.writing = signed.then(function () { return ""; }, function () { return ""; });
-    return signed.then(function (v) {
-      const dv = viewOf(v);
-      return tracker.unlock(Uint8Array.from(bytesOf(dv, 0, dv.byteLength)));
-    });
-  };
-
   // Downlink loss from seq gaps. Counts each new seq once; wraps at 16 bits.
   function LossCounter() {
     this.last = null;
@@ -321,11 +335,18 @@
     baro_stale: "Baro reading stale",
     baro_faulted: "Baro fault",
     baro_never_sampled: "Baro never sampled",
+    accel_not_reported: "Accel not reported",
+    accel_stale: "Accel reading stale",
+    accel_faulted: "Accel fault",
+    accel_never_sampled: "Accel never sampled",
     logger_not_reported: "Log not reported",
     logger_room_below_full_rate: "Log low rate",
     logger_room_short: "Log space short",
+    logger_flight_held: "Flight log not downloaded",
+    logger_freeing_room: "Freeing log room",
     logger_no_log_open: "Log not recording",
     logger_flash_faulted: "Flash fault",
+    logger_psram_missing: "No PSRAM: not logging",
     lora_not_reported: "LoRa not reported",
     lora_radio_faulted: "LoRa fault",
     lora_send_failing: "LoRa sends failing",
@@ -348,20 +369,26 @@
     ble_advertising: "Bluetooth advertising",
     ble_connected: "Bluetooth connected",
   };
-  // Fault while armed is flight's own items, one per reason, each with its own ack. The page shows the reason text.
+  // Flight's own items before launch, one per reason, each with its own ack. The page shows the reason text.
+  // A restart while armed is a notice (pyro_restart.hpp kRestartWhileArmedNotice). Link lost keeps its warning.
+  const RESTART_NOTICE = "RESTARTED WHILE ARMED";
+  const LINK_LOST_BANNER = "LINK LOST WHILE ARMED";
   const FAULT_REASON = {
     flight_fault_armed_link_lost: "Link lost 60 s",
     flight_fault_armed_xiao_restarted: "XIAO restarted",
     flight_fault_armed_guide_restarted: "Guide restarted",
   };
+  function isRestartItem(key) {
+    return key === "flight_fault_armed_xiao_restarted" || key === "flight_fault_armed_guide_restarted";
+  }
   // The battery's own items: the voltage row says which one is active.
   const PACK = { pack_below_warning: { text: "below warning level", icon: "warn" }, pack_low: { text: "too low", icon: "stop" } };
   // Fault while armed is shown only before launch (GO-NOGO); the rocket clears it at launch detection.
   const BEFORE_LAUNCH = { boot: true, safe: true, armed: true };
   // A launch while safe flies these states with the armed flag clear, and pyro stays locked out for
-  // that whole flight (David, 2026-11-16). The page says so beside the state.
+  // that whole flight. The page says so beside the state.
   const IN_FLIGHT = { boost: true, descent: true };
-  // The one state list (proto/states.yaml), packet v6.
+  // The one state list (proto/states.yaml), packet v6. A code not here, such as the retired 6, is shown as unknown.
   const STATE = {
     boot: { word: "STARTING", sub: "booting", tone: "idle", text: "starting up" },
     safe: { word: "SAFE", sub: "on pad, not armed", tone: "safe", text: "pad safe" },
@@ -369,22 +396,22 @@
     boost: { word: "BOOST", sub: "in flight", tone: "flight", text: "boost" },
     descent: { word: "DESCENT", sub: "in flight", tone: "flight", text: "descent" },
     retrieval: { word: "RETRIEVAL", sub: "landed, waiting to be found", tone: "landed", text: "retrieval" },
-    fault: { word: "FAULT", sub: "rocket reports a fault", tone: "fault", text: "fault" },
   };
   const RETRIEVAL_STEP = ["none", "latched", "find received", "Bluetooth on", "unlock pending"];
   // Display wording for the event codes (the generated event_code enum). A code this page does not know
   // is shown by its number; none shows no row.
-  const EVENT = { launch: "Launch", apogee: "Apogee", landing: "Landing" };
+  const EVENT = { launch: "Launch", apogee: "Apogee", landing: "Landing", burnout: "Burnout" };
   const CONT = ["open", "marginal", "ok", "unknown"];
   // Nav's summary (nav_quality) and the inputs its filter uses (nav_sensors bits), issue #507.
   const NAV_QUALITY = ["no estimate", "reduced accuracy", "good"];
   const NAV_SENSORS = ["barometer", "GPS", "accelerometer"];
-  // The armed keepalive is the page's timer: provisional 20 s (David, 2026-11-12). It runs
+  // The armed keepalive is the page's timer: provisional 20 s. It runs
   // only while the rocket is armed on the pad and the page is in the foreground (PG-3).
   const KEEPALIVE_MS = 20000;
   // Display wording for the command in flight and its outcome (lora_uplink cmd names).
   const CMD = {
     arm: { label: "Arm", doing: "arming" },
+    keepalive: { label: "Keepalive", doing: "keeping the link alive" },
     disarm: { label: "Disarm", doing: "disarming" },
     ack_warning: { label: "Ack", doing: "acking" },
     find_ble: { label: "Turn on rocket Bluetooth", doing: "turning rocket Bluetooth on" },
@@ -395,11 +422,6 @@
     sim_boost: { label: "Sim boost", doing: "sim boost" },
     retrieval_profile: { label: "Retrieval profile", doing: "changing the retrieval profile" },
   };
-  // PLACEHOLDER: the retrieval profiles the control offers, by the number sent in the command's code.
-  // The set of profiles and their labels are an open item in tracker/flight.md; today the only profile
-  // is 0, the default (proto/topics/retrieval_profile.yaml). Replace this with the profile list from
-  // proto/ once flight's job settles it.
-  const PROFILES = [{ number: 0, label: "Default" }];
   // Each cmd_result put into words, with the next step for a refusal (a refusal's reason and
   // next step stay until a new command or a state change). The rocket decides; the page only reads it.
   const RESULT = {
@@ -415,6 +437,7 @@
     moving: { text: "refused, the rocket is moving", next: "Hold the rocket still for 10 s, then tap again." },
     wrong_path: { text: "refused, not valid on this path", next: "Unlock over Bluetooth or USB, not LoRa." },
     no_beeper: { text: "refused, no beeper on this rocket", next: "Use Turn on rocket Bluetooth instead." },
+    no_sim: { text: "refused, sim isn't in this build", next: "Sim isn't built into the Tracker yet." },
     unknown_option: { text: "refused, this Tracker doesn't know that option", next: "Update the Tracker to the ground station's version, then tap again." },
   };
   const ICON = {
@@ -428,6 +451,13 @@
   function esc(t) {
     return String(t).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; });
   }
+  // A countdown or a lateness as m:ss (h:mm:ss past an hour).
+  function clockText(s) {
+    const t = Math.max(0, Math.round(s));
+    const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = t % 60;
+    const mm = h ? String(m).padStart(2, "0") : String(m);
+    return (h ? h + ":" : "") + mm + ":" + String(sec).padStart(2, "0");
+  }
   function ageText(s) {
     if (s < 100) return Math.round(s) + " s";
     if (s < 6000) return Math.round(s / 60) + " min";
@@ -439,6 +469,15 @@
   function card(title, body, count) {
     return "<h2>" + esc(title) + (count === undefined ? "" : ' <span class="count">' + count + "</span>") + "</h2>" +
       (body ? '<div class="card">' + body + "</div>" : "");
+  }
+  function armedNotice(items, title, icon, cls, note) {
+    if (!items.length) return "";
+    return card(title, "") + items.map(function (x) {
+      return x.acked ?
+        '<div class="item acked">' + ICON.ok + '<span class="name">' + esc(x.reason) + '</span><span class="tag">acked</span></div>' :
+        '<div class="item ' + cls + '">' + icon + '<span class="name">' + esc(x.reason) + "</span>" +
+        '<button type="button" class="ack" data-press="ack" data-arg="' + esc(x.key) + '">Ack</button></div>';
+    }).join("") + '<p class="note">' + note + "</p>";
   }
   function chList(mask) {
     const on = [1, 2, 3, 4].filter(function (n) { return (mask >> (n - 1)) & 1; });
@@ -466,10 +505,15 @@
     this.envAtMs = 0;
     this.fresh = false;
     this.pkt = null; // last decoded packet
+    this.gsBuild = null; // the ground station's type 5 build: { version, id }; null until one is heard
+    this.pageStamp = "dev"; // the commit this page was mirrored from, or "dev" (tools/web-stamp.py); the page sets it
     this.last = null; // last type 4 report, the ground station's saved packet with its stamps
     this.restored = false; // pkt is the ground station's packet from before its restart
     this.tracker = false; // the page's own Bluetooth link to the Tracker is up
+    this.profile = null; // the flight profile's Pad lines from the Tracker's read (flight_profile.js), null when not read
+    this.presets = []; // the retrieval presets by number and name (setPresets), none before a read
     this.err = "";
+    this.bondNote = null; // the last Forget other phones answer
     this.unread = false; // the newest packet could not be read
   }
   Viewer.prototype.field = function (name) {
@@ -485,7 +529,8 @@
     if (VIEWS.indexOf(name) >= 0) this.view = name;
     return this.view;
   };
-  // A tap on a page button. Returns the intent to write ({ cmd, code, tap }), or null
+  // A tap on a page button. Returns the intent to write ({ cmd, code, tap } for the ground station,
+  // { tracker: "unlock", tap } for the Tracker), or null
   // when the tap only changes what the page shows (the Arm confirm step). tapByte is
   // the page's own byte for this tap (1-255); the relay echoes it so the page can tell its own
   // refused tap from another phone's.
@@ -516,7 +561,7 @@
       intent = { cmd: "find_beeper" };
     } else if (name === "profile") {
       // One retrieval-profile change per tap, the profile number in code (lora_uplink).
-      const prof = PROFILES.find(function (x) { return String(x.number) === String(arg); });
+      const prof = this.presets.find(function (x) { return String(x.number) === String(arg); });
       if (!prof) return null;
       tap.label = "Retrieval profile " + prof.label;
       intent = { cmd: "retrieval_profile", code: prof.number };
@@ -532,15 +577,13 @@
       tap.status = "cancelled";
     } else if (name === "unlock-confirm") {
       tap.label = "Confirm unlock";
-      // The signed bytes go to the Tracker over the page's own Bluetooth link, so without that link
-      // the page does not ask the relay to sign one. The Tracker and flight judge the unlock.
+      // The unlock goes only to the Tracker, over the page's own Bluetooth link; the ground station has
+      // no part in it (channels.md, Unlock). flight judges it.
       if (!this.tracker) {
         tap.status = "not_sent";
         tap.error = "connect to the Tracker on the Bench tab first";
       } else {
-        // via tells the page to read the signed bytes back and write them to the rocket.
-        // The relay does not put this command on LoRa.
-        intent = { cmd: "unlock", via: "rocket-ble" };
+        intent = { tracker: "unlock" };
       }
     } else if (name === "ack") {
       // One ack_warning per tap. The code is the item byte (proto/health.yaml). An item whose class in the
@@ -556,9 +599,19 @@
     } else {
       return null;
     }
+    // A command for the ground station goes only if proto says LoRa takes it (lora_uplink_cmd).
+    if (intent && intent.cmd && !this.viaLora(intent.cmd)) {
+      tap.status = "not_sent";
+      tap.error = "LoRa does not take this command";
+      intent = null;
+    }
     this.lastTap = tap;
     if (intent) intent.tap = tapByte;
     return intent;
+  };
+  Viewer.prototype.viaLora = function (name) {
+    const code = this.Msg.enumOf(this.Msg.fieldOf("lora_uplink", "cmd"))[name];
+    return code !== undefined && this.Msg.enumAttr("lora_uplink_cmd", "on_lora", code) === "takes";
   };
   // The page reports whether the write reached the ground station. err is "" when it did.
   // The rocket's answer on the XIAO-LOG unlock characteristic: one cmd_result byte.
@@ -601,10 +654,26 @@
   Viewer.prototype.keepaliveSent = function (err) { this.keepalive.error = err || ""; };
   Viewer.prototype.setBle = function (s) { this.ble = s; };
   Viewer.prototype.setTracker = function (up) { this.tracker = !!up; };
+  // The flight profile's Pad lines, {profile, guide}, read from the Tracker while it is connected (WEB.md, Pad tab).
+  Viewer.prototype.setProfile = function (lines) { this.profile = lines || null; };
+  // The retrieval presets by number and name, from the flight profile the page read from the Tracker on the
+  // pad, or the one it last saved there (flight_profile.js presetList; #328). The ground station link carries
+  // no names, so the preset buttons wait for them.
+  Viewer.prototype.setPresets = function (list) { this.presets = list || []; };
+  // The Pad tab's flight-profile rows: the packet does not carry the profile, so they come from the Tracker.
+  Viewer.prototype.profileRows = function () {
+    const f = this.profile;
+    if (!f) return row("Flight profile", "Tracker not connected: profile not read");
+    return row("Flight profile", f.profile) + (f.guide ? row("Guide", f.guide) : "");
+  };
   Viewer.prototype.onEnvelope = function (env, nowMs) {
     this.err = "";
     if (env.last) {
       this.onLast(env.last);
+      return;
+    }
+    if (env.build) {
+      this.gsBuild = env.build;
       return;
     }
     if (env.command) {
@@ -692,7 +761,7 @@
       return { label: "Ack " + (ITEM[item] || "item 0x" + c.code.toString(16).padStart(2, "0")), doing: "acking" };
     }
     if (name === "retrieval_profile") {
-      const prof = PROFILES.find(function (x) { return x.number === c.code; });
+      const prof = this.presets.find(function (x) { return x.number === c.code; });
       return { label: "Retrieval profile " + (prof ? prof.label : "number " + c.code), doing: known.doing };
     }
     return known;
@@ -708,7 +777,10 @@
     const lbl = this.cmdLabel(c);
     const age = c.ageS + Math.max(0, nowMs - this.cmdAtMs) / 1000;
     if (c.state === "holding") {
-      return { kind: "holding", doing: lbl.doing, text: lbl.label + ": sent to the ground station, waiting for the rocket, " + ageText(age) };
+      const nc = this.nextContact(nowMs);
+      const wait = !nc ? "waiting for the rocket" : nc.missed ? "waiting, the rocket's beacon is late"
+        : "waiting for next contact in " + clockText(nc.inS);
+      return { kind: "holding", doing: lbl.doing, text: lbl.label + ": sent to the ground station, " + wait + ", " + ageText(age) };
     }
     if (this.outcome.state !== this.rocketState().state) return null;
     if (c.state === "no_reply") {
@@ -731,17 +803,32 @@
     if (!this.env || this.env.ageS === null) return null;
     return this.env.ageS + Math.max(0, nowMs - this.envAtMs) / 1000;
   };
+  // The next contact the last packet announced (next_tx_ds; lora.md, Listen window; #327): due in inS, or
+  // missed once the age passes it plus the slack from proto/lora_packet.yaml (lateS past its time). Null with no
+  // packet, an unknown next packet, or a packet saved from before a ground station restart.
+  Viewer.prototype.nextContact = function (nowMs) {
+    const age = this.ageS(nowMs);
+    if (!this.pkt || this.restored || age === null || this.pkt.next_tx_ds === NEXT_UNKNOWN) return null;
+    const k = this.Msg.TABLE.constants.lora_packet;
+    const nextS = this.pkt.next_tx_ds / DS_PER_S;
+    const graceS = nextS * k.next_tx_slack_pct.value / 100 + k.next_tx_slack_ds.value / DS_PER_S;
+    return { inS: nextS - age, missed: age > nextS + graceS, lateS: age - nextS };
+  };
   Viewer.prototype.linkState = function (nowMs) {
     const age = this.ageS(nowMs);
     const bleUp = this.ble === "connected";
-    const stale = age === null || age > STALE_AFTER_S;
+    const nc = this.nextContact(nowMs);
+    // The announced next packet sets when the link is lost: a missed beacon. With none announced, two pad periods.
+    const stale = age === null || (nc ? nc.missed : age > STALE_AFTER_S);
     const weak = !!this.env && (this.env.snrDb < WEAK_SNR_DB || this.env.rssiDbm < WEAK_RSSI_DBM);
     const level = !bleUp || stale || this.unread || this.restored ? "lost" : weak ? "weak" : "healthy";
     let packet = age === null ? "no packet yet" : (level === "lost" ? "last packet " : "packet ") + ageText(age) + " ago";
     if (this.restored) packet = "no packet since the ground station restarted";
+    const next = !nc || this.unread ? "" : nc.missed ? " · beacon missed, due " + clockText(nc.lateS) + " ago"
+      : " · next contact in " + clockText(nc.inS);
     const text = "Link " + level + (bleUp ? "" : " · phone not connected") +
-      (this.unread ? " · packet not readable, see Link" : "") + " · " + packet;
-    return { age: age, stale: stale || this.unread || this.restored, weak: weak, bleUp: bleUp, level: level, text: text };
+      (this.unread ? " · packet not readable, see Link" : "") + " · " + packet + next;
+    return { age: age, stale: stale || this.unread || this.restored, weak: weak, bleUp: bleUp, level: level, text: text, next: nc };
   };
   // Rocket state as best known. armedText is the GO view wording.
   Viewer.prototype.rocketState = function () {
@@ -804,11 +891,11 @@
     out.noData = !!marks.more && out.items.length === 0;
     return out;
   };
-  // Fault while armed: flight's own items, each with its own ack. The rocket stays armed and advises a
-  // disarm. An ack clears that item's banner line, not the fault.
+  // Before launch: flight's own items, each with its own ack. A restart is a notice. Link lost stays a
+  // warning. An ack clears that line. The rocket stays armed.
   Viewer.prototype.faultArmed = function () {
     const items = !this.pkt || !BEFORE_LAUNCH[this.rocketState().state] ? [] :
-      this.healthItems().items.filter(function (x) { return FAULT_REASON[x.key] !== undefined; });
+      this.healthItems().items.filter(function (x) { return FAULT_REASON[x.key] !== undefined && x.cls === "ack"; });
     items.forEach(function (x) { x.reason = FAULT_REASON[x.key]; });
     return { on: items.length > 0, items: items, unacked: items.filter(function (x) { return !x.acked; }) };
   };
@@ -847,12 +934,20 @@
     }
     return out;
   };
+  function reasonLines(items) {
+    return items.map(function (x) { return '<div class="reason">' + esc(x.reason) + "</div>"; }).join("");
+  }
+  function bannerBlock(kind, role, icon, title, items) {
+    return '<div class="banner b-' + kind + '" role="' + role + '"><div class="what">' + icon +
+      "<span>" + title + "</span></div>" + reasonLines(items) + "</div>";
+  }
   Viewer.prototype.bannersHtml = function () {
-    // One banner while any fault-while-armed item is not acked, with a reason line for each one not acked.
+    // Link lost is the warning. A restart while armed is a notice, with a reason line for each one not acked.
     const fa = this.faultArmed();
-    return (fa.unacked.length ? '<div class="banner b-fault" role="alert"><div class="what">' + ICON.stop +
-      "<span>FAULT WHILE ARMED: DISARM ADVISED</span></div>" +
-      fa.unacked.map(function (x) { return '<div class="reason">' + esc(x.reason) + "</div>"; }).join("") + "</div>" : "") + this.banners().map(function (b) {
+    const restart = fa.unacked.filter(function (x) { return isRestartItem(x.key); });
+    const lost = fa.unacked.filter(function (x) { return !isRestartItem(x.key); });
+    return (lost.length ? bannerBlock("fault", "alert", ICON.stop, LINK_LOST_BANNER, lost) : "") +
+      (restart.length ? bannerBlock("notice", "status", ICON.info, RESTART_NOTICE, restart) : "") + this.banners().map(function (b) {
       return '<div class="banner b-' + b.kind + '" role="status">' + esc(b.text) + "</div>";
     }).join("");
   };
@@ -865,7 +960,7 @@
       row("Signal", e && ln.age !== null ? e.rssiDbm + " dBm, " + (ln.weak ? "weak" : "good") : "unknown", e && ln.age !== null ? (ln.weak ? "warn" : "ok") : "") +
       row("Bluetooth", ln.bleUp ? "connected" : "not connected", ln.bleUp ? "ok" : "stop"));
   };
-  // The GO view is what the Pad tab shows before arming (David, 2026-11-15).
+  // The GO view is what the Pad tab shows before arming.
   Viewer.prototype.isGo = function () {
     const ph = this.rocketState().state;
     return ph === null || ph === "boot" || ph === "safe";
@@ -918,10 +1013,9 @@
     if (fix === "none" && !this.bits("flags").fix_stale) return "no data";
     return (p.h_msl_cm / 100).toFixed(0) + " m above sea level";
   };
-  // The position row label: a stale position (flags fix_stale) is the last known one.
+  // The position row label: a position is current (gps_valid) or the last known one (fix_stale; #1108).
   Viewer.prototype.posLabel = function (fl) {
-    if (fl.fix_stale) return "Last position (last known, stale)";
-    return fl.gps_valid ? "Position" : "Last position (not current)";
+    return fl.fix_stale ? "Last position (last known, stale)" : "Position";
   };
   Viewer.prototype.posText = function () {
     const p = this.pkt;
@@ -952,7 +1046,7 @@
       return old + card("2. Rocket",
         row("State", st.text) +
         row("Retrieval latch", p ? (fl.retrieval_latch ? "ON" : "off") : "unknown", fl.retrieval_latch ? "warn" : "") +
-        row("Sim mode", p ? (fl.sim ? "ON" : "off") : "unknown", fl.sim ? "warn" : "")) +
+        row("Sim mode", p ? (fl.sim ? "ON" : "off") : "unknown", fl.sim ? "warn" : "") + this.profileRows()) +
         card("3. Hard stops", "", count(w.hard)) +
         (w.hard.map(function (h) {
           return '<div class="item stop">' + ICON.stop + '<span class="name">' + esc(h.name) + '</span><span class="tag">blocks arming</span></div>';
@@ -981,17 +1075,17 @@
     if (st.state === "armed") {
       const pos = this.posText();
       const fa = this.faultArmed();
-      const fault = !fa.on ? "" : card("Fault while armed", "") + fa.items.map(function (x) {
-        return x.acked ?
-          '<div class="item acked">' + ICON.ok + '<span class="name">' + esc(x.reason) + '</span><span class="tag">acked</span></div>' :
-          '<div class="item stop">' + ICON.stop + '<span class="name">' + esc(x.reason) + "</span>" +
-          '<button type="button" class="ack" data-press="ack" data-arg="' + esc(x.key) + '">Ack</button></div>';
-      }).join("") + '<p class="note">Disarm advised. The rocket stays armed until it is told to disarm.</p>';
+      const restarts = fa.items.filter(function (x) { return isRestartItem(x.key); });
+      const lost = fa.items.filter(function (x) { return !isRestartItem(x.key); });
+      const fault = armedNotice(restarts, "Restarted while armed", ICON.info, "shown",
+        "The board restarted while armed. It stays armed until a disarm. An ack clears this notice.") +
+        armedNotice(lost, "Link lost while armed", ICON.stop, "stop",
+          "Disarm advised. The rocket stays armed until it is told to disarm.");
       return old + fault + card("Rocket",
         row("State", st.text) + row("Altitude", p.alt_agl_m.toFixed(0) + " m above ground") +
         row("GPS", this.gpsText(), fl.gps_valid ? "ok" : "warn") + this.battRow() +
         row(this.posLabel(fl), pos ? pos.replace(",", ", ") : "no fix seen yet", pos && fl.fix_stale ? "warn" : "")) +
-        card("Radio", row("Rocket listens", p.next_rx_ds === 65535 ? "none scheduled" : (p.next_rx_ds / 10).toFixed(1) + " s after each packet") +
+        card("Radio", row("Next packet", p.next_tx_ds === NEXT_UNKNOWN ? "not announced" : (p.next_tx_ds / DS_PER_S).toFixed(1) + " s after the last") +
           row("Keepalive", this.keepaliveText(nowMs), this.keepalive.error ? "warn" : "")) +
         '<button type="button" class="big" data-press="disarm">Disarm</button>' + this.lastTapHtml();
     }
@@ -1013,7 +1107,10 @@
   Viewer.prototype.eventRow = function (p) {
     const name = this.Msg.enumName(this.field("event"), p.event);
     if (name === "none") return "";
-    return row("Last event", (EVENT[name] || "event " + p.event) + ", " + ageText(p.event_age_ds / 10) + " before this packet");
+    const label = EVENT[name] || "event " + p.event;
+    // 65535 is the field's max and means unknown: the rocket restarted after the event and its clock did not continue.
+    if (p.event_age_ds === 65535) return row("Last event", label + ", time unknown");
+    return row("Last event", label + ", " + ageText(p.event_age_ds / 10) + " before this packet");
   };
   Viewer.prototype.flightHtml = function () {
     const p = this.pkt;
@@ -1024,7 +1121,7 @@
     const up = -p.vz_n_mps;
     const h = this.healthItems();
     const worst = h.items.some(function (x) { return x.level === "faulted"; }) ? "stop" : h.items.some(function (x) { return x.level === "degraded"; }) ? "warn" : "ok";
-    const healthText = h.noData ? "no data" : h.items.length ? h.items.map(function (x) { return x.name + (x.acked ? " (acked)" : ""); }).join(", ") +
+    const healthText = h.noData ? "no data" : h.items.length ? h.items.map(function (x) { return x.name + (x.cls === "ack" && x.acked ? " (acked)" : ""); }).join(", ") +
       (h.more ? ", and more items than this packet shows" : "") : "none";
     const step = RETRIEVAL_STEP[(p.flags >> 11) & 7] || "step " + ((p.flags >> 11) & 7);
     const cont = [1, 2, 3, 4].map(function (n) { return n + " " + CONT[(p.pyro_cont >> (2 * n - 2)) & 3]; }).join(", ");
@@ -1071,12 +1168,12 @@
     if (!PROFILE_STATES[st.state]) return "";
     return card("Retrieval profile", "") +
       '<p class="note">' + (st.state === "retrieval" ? "Changes how the rocket beacons now." : "Changes how the rocket beacons after landing.") + "</p>" +
-      PROFILES.map(function (x) {
-        return '<button type="button" class="big" data-press="profile" data-arg="' + x.number + '">Use profile: ' + esc(x.label) + "</button>";
-      }).join("") + (st.state === "retrieval" ? "" : this.lastTapHtml());
+      (this.presets.length ? this.presets.map(function (x) {
+        return '<button type="button" class="big" data-press="profile" data-arg="' + x.number + '">Use preset: ' + esc(x.label) + "</button>";
+      }).join("") : '<p class="note">The preset names come from the Tracker. Connect to it once on the pad (Bench tab) to read them.</p>') + (st.state === "retrieval" ? "" : this.lastTapHtml());
   };
   // Rocket found, unlock (#308). The first tap asks for a confirm. Confirm is the only tap that
-  // returns an intent, and that intent is marked rocket-ble so the page does not leave it on LoRa.
+  // returns an intent, and that intent is for the Tracker, never the ground station.
   Viewer.prototype.unlockHtml = function () {
     if (this.confirmUnlock) {
       return '<div class="btns confirm"><button type="button" class="big" data-press="unlock-confirm">Confirm unlock</button>' +
@@ -1121,7 +1218,26 @@
       row("Loss (sequence gaps)", this.loss.missed + " (" + this.loss.percent().toFixed(1) + " %)", this.loss.missed ? "warn" : "") +
       row("Bluetooth", ln.bleUp ? "connected" : "not connected", ln.bleUp ? "ok" : "stop");
   };
+  // The Link tab's paired-phones part: forget all but this one, while the ground station is connected.
+  Viewer.prototype.forgotOthers = function (err) {
+    this.bondNote = err ? { bad: true, text: "Forget other phones not sent: " + err } : { bad: false, text: "Other phones forgotten on the ground station. This phone stays paired." };
+  };
+  Viewer.prototype.bondsHtml = function () {
+    if (this.ble !== "connected") return "";
+    const n = this.bondNote;
+    return '<h2>Paired phones</h2><div class="btns"><button type="button" class="refuse" data-gsbond="forget">Forget other phones</button></div>' +
+      (n ? '<p class="note' + (n.bad ? " bad" : "") + '">' + esc(n.text) + "</p>" : "");
+  };
   // Every region of the page as HTML text. index.html writes a region only when its text changed.
+  // The footer on every tab: the commit this page was mirrored from beside the ground station's build, so a
+  // phone holding an old page shows a different commit than the one just published (#366).
+  Viewer.prototype.buildHtml = function () {
+    const gs = this.gsBuild
+      ? "ground station " + this.gsBuild.version + " build " + (this.gsBuild.id || "unknown")
+      : "ground station build not heard";
+    return "page " + esc(this.pageStamp) + " &middot; " + esc(gs);
+  };
+
   Viewer.prototype.regions = function (nowMs) {
     return {
       head: this.headHtml(nowMs),
@@ -1132,12 +1248,14 @@
       bench: this.benchHtml(),
       pkt: this.pktHtml(),
       link: this.linkHtml(nowMs),
+      bonds: this.bondsHtml(),
+      build: this.buildHtml(),
       err: this.err ? '<div class="item stop">' + ICON.stop + '<span class="name">' + esc(this.err) + "</span></div>" : "",
     };
   };
 
-  const GsEnvelope = { parse, encodeIntent, encodePhoneTime, encodePhoneLocation, PhoneFix, GsLink, LossCounter, RepeatFilter, Viewer,
-    VIEWS, PROFILES, STALE_AFTER_S, TYPE_RAW_LORA, TYPE_COMMAND, TYPE_LAST, KEEPALIVE_MS, LOCATION_EVERY_MS, LOCATION_FRESH_MS };
+  const GsEnvelope = { parse, encodeIntent, encodePhoneTime, encodePhoneLocation, encodeForgetOthers, forgetOthersText, PhoneFix, GsLink, LossCounter, RepeatFilter, Viewer,
+    VIEWS, STALE_AFTER_S, TYPE_RAW_LORA, TYPE_COMMAND, TYPE_LAST, TYPE_BUILD, KEEPALIVE_MS, LOCATION_EVERY_MS, LOCATION_FRESH_MS };
   if (typeof module !== "undefined" && module.exports) module.exports = GsEnvelope;
   if (typeof globalThis !== "undefined") globalThis.GsEnvelope = GsEnvelope;
 })();

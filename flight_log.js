@@ -1,14 +1,16 @@
 /* Turns a saved flight log file into the flight object flight_review.js draws.
  * Records are read with the generated codec (proto/gen/htg4_msg.js, decodeLog); this file only
- * decides what each record means for the picture. It reads the bus-topic records the logger is
- * records (trk_nav, trk_baro, gps_pvt, reported_state, trk_event, trk_command, time_model) and the
- * log's own marks, header, name and text lines. */
+ * decides what each record means for the picture. It reads the bus-topic records the logger
+ * records (trk_nav, trk_baro, gps_pvt, reported_state, trk_event, valid_command, time_model) and the
+ * log's own marks, header, name and text lines. trk_nav's altitude is alt_msl_m in a v2 or v3 record (mean
+ * sea level) and alt_agl_m in an older log's v1 record. The picture's navigation height is above the pad. */
 (function (root) {
   "use strict";
 
   const GPS_EPOCH_MS = Date.UTC(1980, 0, 6), WEEK_S = 604800;
   const COMMAND_NAMES = { arm: "Arm", disarm: "Disarm", unlock: "Rocket found, unlock", ack_warning: "Ack warning",
-    sim_on: "Sim on", sim_off: "Sim off", sim_boost: "Sim launch", find_ble: "Turn on rocket Bluetooth", find_beeper: "Beep" };
+    sim_on: "Sim on", sim_off: "Sim off", sim_boost: "Sim launch", find_ble: "Turn on rocket Bluetooth", find_beeper: "Beep",
+    retrieval_profile: "Retrieval profile", keepalive: "Keepalive" };
 
   function median(a) {
     if (!a.length) return NaN;
@@ -59,14 +61,15 @@
     const at = function (i) { return Number(recs[i].t_us) / 1e6 + shift[bootOf[i]]; };
 
     // Pass 2: sort each record into the flight's series, on log time (seconds since the first boot).
-    const nav = { t: [], alt: [], vs: [], poor: [] }, baro = { t: [], alt: [] };
+    const nav = { t: [], alt: [], vs: [], poor: [] }, navFrame = [], navBias = [], pads = [], baro = { t: [], alt: [] };
     const gps = { t: [], lat: [], lon: [], h: [], sv: [], hdop: [] }, noFix = [];
     const states = [], events = [], marks = [], text = [], byNumber = {}, cmdList = [], counts = {};
     let meta = { demo: false, sim: false, name: "", logId: null, board: "", firmware: "", launchUtcMs: null,
-      bytes: bytes.length, skippedBytes: log.skipped, restarts: boot, navFromBaro: false, noLaunch: false };
+      bytes: bytes.length, skippedBytes: log.skipped, restarts: boot, navFromBaro: false, noLaunch: false,
+      navFrame: null };
     let week = null, leap = 18, oldMarks = [], oldStates = [], tFirst = null, tLast = null;
     const L = { nav: bus("trk_nav"), baro: bus("trk_baro"), gps: bus("gps_pvt"), st: bus("reported_state"), ev: bus("trk_event"),
-      cmd: bus("trk_command"), out: bus("trk_command_outcome"), mark: logType("marker"), dec: bus("trk_decision") };
+      cmd: bus("valid_command"), out: bus("trk_command_outcome"), mark: logType("marker"), dec: bus("trk_decision") };
     const uplinkCmd = M.fieldOf("lora_uplink", "cmd"), cmdResult = M.fieldOf("lora_packet", "cmd_result");
 
     recs.forEach(function (r, i) {
@@ -85,12 +88,21 @@
           break;
         case "log_name": meta.name = ascii(v.name.slice(0, v.name_len)); break;
         case "gps_week": if (v.rx_valid) { week = v.week; leap = v.leap_s; } break;
-        case "trk_nav":
+        case "trk_nav": {
           if (!bit(L.nav, "valid", v.valid, "alt")) break;
-          nav.t.push(t); nav.alt.push(v.alt_agl_m);
+          // v2 records the altitude as mean sea level. v1 records the older above-ground field.
+          const msl = typeof v.alt_msl_m === "number";
+          const alt = msl ? v.alt_msl_m : v.alt_agl_m;
+          if (typeof alt !== "number") break;
+          const frame = msl ? "msl" : "agl";
+          nav.t.push(t); nav.alt.push(alt); navFrame.push(frame);
+          navBias.push(typeof v.baro_bias_m === "number" && bit(L.nav, "valid", v.valid, "baro_bias") ? v.baro_bias_m : null);
+          if (frame === "msl") meta.navFrame = "msl";
+          else if (meta.navFrame === null) meta.navFrame = "agl";
           nav.vs.push(bit(L.nav, "valid", v.valid, "vel_d") ? -v.vel_n_mps[2] : NaN);
           nav.poor.push(en(L.nav, "quality", v.quality) !== "good");
           break;
+        }
         case "trk_baro": baro.t.push(t); baro.alt.push(v.alt_std_atm_m); break;
         case "gps_pvt": {
           const kind = en(L.gps, "fix_type", v.fix_type);
@@ -102,9 +114,16 @@
         case "reported_state": {
           const s = en(L.st, "state", v.state);
           if (s && (!states.length || states[states.length - 1].s !== s)) states.push({ t: t, s: s });
+          if (typeof v.pad_alt_m === "number" && field(L.st, "flags").bits.pad_alt !== undefined &&
+              bit(L.st, "flags", v.flags, "pad_alt")) {
+            // v8 names the nav frame the pad is in while it follows nav's datum on the pad (proto reported_state).
+            const follows = typeof v.pad_bias_m === "number" && field(L.st, "flags").bits.pad_follows_datum !== undefined &&
+              bit(L.st, "flags", v.flags, "pad_follows_datum");
+            pads.push({ t: t, m: v.pad_alt_m, bias: follows ? v.pad_bias_m : null });
+          }
           break;
         }
-        case "trk_decision": case "decision": oldStates.push({ t: t, s: en(L.dec, "to_state", v.to_state) }); break;
+        case "trk_decision": oldStates.push({ t: t, s: en(L.dec, "to_state", v.to_state) }); break;
         case "trk_event": {
           const kind = en(L.ev, "event", v.event);
           if (!kind || kind === "none") break;
@@ -113,8 +132,13 @@
           if (!events.some(function (x) { return x.kind === kind; })) events.push(e);
           break;
         }
-        case "marker": oldMarks.push({ t: t, kind: en(L.mark, "kind", v.kind) }); break;
-        case "trk_command": {
+        case "marker": {
+          // The close_reason name; a code with no name keeps its number, as the Bench list shows it (#1076).
+          const reason = v.reason ? en(L.mark, "reason", v.reason) || "reason " + v.reason : "";
+          oldMarks.push({ t: t, kind: en(L.mark, "kind", v.kind), reason: reason });
+          break;
+        }
+        case "valid_command": {
           const c = M.enumName(uplinkCmd, v.cmd);
           if (c === "keepalive") break;
           // The command counter ties a command to its answer; v1 records carry a ticket too and pair the same way.
@@ -138,8 +162,8 @@
         if (!events.some(function (e) { return e.kind === m.kind; })) events.push({ t: m.t, kind: m.kind });
       } else if (m.kind === "reboot") {
         if (!marks.some(function (x) { return x.kind === "reboot" && Math.abs(x.t - m.t) < 5; })) marks.push(m);
-      } else if (m.kind === "close" || m.kind === "unlock" || m.kind === "overflow") {
-        marks.push({ t: m.t, kind: m.kind === "unlock" ? "close" : m.kind });
+      } else if (m.kind === "close" || m.kind === "unlock") {
+        marks.push({ t: m.t, kind: "close", reason: m.reason || "" });
       }
     });
     if (!states.length) oldStates.forEach(function (s) { if (s.s && (!states.length || states[states.length - 1].s !== s.s)) states.push(s); });
@@ -156,12 +180,32 @@
     const commands = cmdList.map(function (c) { c.t -= t0; return c; });
     marks.sort(function (a, b) { return a.t - b.t; });
 
-    // Heights become height above the pad: the reference is what each sensor read just before launch.
+    // Heights become height above the pad. Barometer and GPS use what each read just before launch.
+    // Navigation uses flight's pad altitude when the log has one (nav's altitude minus that pad, in
+    // whichever frame the record used). A mean-sea-level record with no pad altitude uses the same
+    // pre-launch reading. An older above-ground record with no pad altitude is already that height.
     const before = function (ts, vs) {
       const out = [];
       for (let k = 0; k < ts.length; k++) if (launch ? (ts[k] > -60 && ts[k] < -1) : k < 20) out.push(vs[k]);
       return out.length ? out : vs.slice(0, 1);
     };
+    if (nav.t.length && pads.length) {
+      // The pad flight had sent by then, shifted into this record's frame by flight's rule (tracker/flight.md,
+      // Outputs): a state is stamped when flight publishes it, after the result that moved its pad (#958).
+      const padAt = function (tRel, bias) {
+        const abs = tRel + t0;
+        let p = null;
+        for (let i = 0; i < pads.length; i++) if (pads[i].t <= abs) p = pads[i]; else break;
+        if (p === null) p = pads[0];
+        return p.bias !== null && bias !== null ? p.m - (bias - p.bias) : p.m;
+      };
+      for (let k = 0; k < nav.alt.length; k++) nav.alt[k] -= padAt(nav.t[k], navBias[k]);
+    } else if (navFrame.indexOf("msl") >= 0) {
+      const mslT = [], mslAlt = [];
+      for (let k = 0; k < nav.alt.length; k++) if (navFrame[k] === "msl") { mslT.push(nav.t[k]); mslAlt.push(nav.alt[k]); }
+      const ref = median(before(mslT, mslAlt));
+      for (let k = 0; k < nav.alt.length; k++) if (navFrame[k] === "msl") nav.alt[k] -= ref;
+    }
     const baroRef = median(before(baro.t, baro.alt)), gpsRef = median(before(gps.t, gps.h));
     for (let k = 0; k < baro.alt.length; k++) baro.alt[k] -= baroRef;
     for (let k = 0; k < gps.h.length; k++) gps.h[k] -= gpsRef;

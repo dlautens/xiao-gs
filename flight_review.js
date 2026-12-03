@@ -1,16 +1,18 @@
 /* The flight review page: shows one flight from a saved log. It only reads; it sends nothing.
  *
- * The flight object (what a log decoder hands this file; flight_review_demo.js makes one):
+ * The flight object (what the log reader hands this file; tools/flight_review_demo.js builds one for tests):
  *   meta     {name, logId, board, firmware, sim, demo, launchUtcMs (null if unknown), bytes, skippedBytes,
- *             restarts, navFromBaro, noLaunch}
- *   pad      {lat, lon, hMsl}
+ *             restarts, navFromBaro, noLaunch,
+ *             navFrame  "msl" or "agl": which altitude field the log recorded, null when navigation is absent.
+ *                       alt below is height above the pad either way}
+ *   pad      {lat, lon, hMsl}          hMsl is the pad's height above mean sea level
  *   tStart, tEnd                       seconds from Launch, like every t below
  *   nav      {t[], alt[], vs[], poor[]}   navigation's height above the pad (m) and vertical speed (m/s)
  *   baro     {t[], alt[]}              barometer height above the pad (m)
  *   gps      {t[], lat[], lon[], h[], sv[], hdop[]}   h is height above the pad (m)
  *   states   [{t, s}]                  the one state list, lower case
- *   events   [{t, kind, alt?}]         launch, apogee, landing
- *   marks    [{t, kind}]               open, reboot, close, overflow
+ *   events   [{t, kind, alt?}]         launch, burnout, apogee, landing
+ *   marks    [{t, kind}]               open, reboot, close
  *   commands [{t, name, result}]
  *   gpsLost  [{t0, t1}]
  *   text     [{t, scope, text}]
@@ -315,17 +317,17 @@
   }
 
   // ---- the page ---------------------------------------------------------------------------------
-  // One flight is shown at a time. mount() can be called again with another flight; the controls are
-  // wired once and always act on the current one.
-  let f = null, d = null, ui = null, WHOLE = null, ASCENT = null, bands = [], marks = [], landText = "", wired = false;
+  // The page starts with no flight. watchFile() takes a file before any flight exists; mount() shows
+  // one, and can be called again with another. The chart controls are wired once, on the first flight.
+  let f = null, d = null, ui = null, WHOLE = null, ASCENT = null, bands = [], marks = [], landText = "", wired = false, shown = false;
   const charts = [];
   const RECORD_NAMES = { gps_pvt: "GPS fixes", trk_baro: "Barometer samples",
-    trk_nav: "Navigation results", reported_state: "Flight state", decision: "Flight decisions", trk_event: "Flight events",
-    trk_command: "Commands", trk_command_outcome: "Command answers", command_state: "Command counter", text_line: "Text lines",
+    trk_nav: "Navigation results", reported_state: "Flight state", trk_event: "Flight events",
+    valid_command: "Commands", trk_command_outcome: "Command answers", command_state: "Command counter", text_line: "Text lines",
     time_model: "Time model updates", marker: "Marks", trk_restart: "Restart records", trk_decision: "Flight decisions",
     logger_health: "Logger health", log_density: "Logging density", retrieval_profile: "Retrieval profile",
     flight_header: "Log header", log_name: "Log name", gps_week: "GPS week", gps_health: "GPS health", baro_health: "Barometer health",
-    health_board: "Health facts", power_level: "Power level", link_stats: "Link statistics" };
+    health_board: "Health facts", power_level: "Power level", link_stats: "Link statistics", boot_report: "Boot notes" };
 
   function fit(cv) {
     const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
@@ -342,7 +344,7 @@
     return s;
   };
   const BUILDERS = {
-    "fr-alt": function () { return { x0: ui.win[0], x1: ui.win[1], series: altSeries(), bands: bands, marks: marks, unit: "m", cursor: ui.cursor, hatch: ui.gps ? f.gpsLost : [] }; },
+    "fr-alt": function () { return { x0: ui.win[0], x1: ui.win[1], series: altSeries(), bands: bands, marks: marks, unit: "m above the pad", cursor: ui.cursor, hatch: ui.gps ? f.gpsLost : [] }; },
     "fr-vs": function () { return { x0: ui.win[0], x1: ui.win[1], series: [{ t: f.nav.t, v: f.nav.vs, color: C.nav, width: 2.5 }], bands: bands, marks: shortMarks(), unit: "m/s", cursor: ui.cursor }; },
     "fr-sv": function () {
       const t = f.gps.t.slice(), v = f.gps.sv.slice();
@@ -463,22 +465,32 @@
       out.scrollIntoView({ behavior: "smooth", block: "nearest" });
     });
 
-    // Open a saved log file. A file that can't be read leaves the flight on screen as it was.
+    window.addEventListener("resize", redraw);
+  }
+
+  // The file picker works with no flight open. A file that can't be read leaves the page as it was.
+  let watching = false;
+  function watchFile() {
+    if (watching) return;
+    watching = true;
     $("fr-file").addEventListener("change", function () {
       const file = $("fr-file").files[0], note = $("fr-filenote");
       if (!file) return;
-      if (!root.FlightLog || !root.HTG4Msg) { note.textContent = "This preview only shows the demo flight."; return; }
+      if (!root.FlightLog || !root.HTG4Msg) { note.textContent = "This page cannot read a log file here."; return; }
       file.arrayBuffer().then(function (buf) {
         mount(root.FlightLog.build(new Uint8Array(buf), root.HTG4Msg));
         note.textContent = "Showing " + file.name + ".";
       }).catch(function (e) { note.textContent = "Could not read " + file.name + ": " + e.message; });
     });
-
-    window.addEventListener("resize", redraw);
   }
 
   function mount(flight) {
     f = flight; d = derive(f);
+    document.body.classList.remove("nolog");
+    $("fr-views").hidden = false;
+    $("fr-bar").hidden = false;
+    $("fr-share").hidden = false;
+    if (!shown) { $("fr-flight").hidden = false; $("fr-diag").hidden = true; shown = true; }
     const launched = !f.meta.noLaunch;
     WHOLE = launched ? [-5, d.tLanding + 10] : [f.tStart, f.tEnd];
     ASCENT = launched ? [-2, d.tApogee + 6] : WHOLE;
@@ -530,7 +542,7 @@
 
     // Timeline
     const rows = [];
-    f.marks.forEach(function (m) { rows.push({ t: m.t, k: "log", text: { open: "Log opened", reboot: "Restart, log resumed", close: "Log closed", overflow: "Flight area full, logging moved to the landed area" }[m.kind] || m.kind }); });
+    f.marks.forEach(function (m) { rows.push({ t: m.t, k: "log", text: markText(m) }); });
     f.commands.forEach(function (c) { rows.push({ t: c.t - 0.001, k: "cmd", text: c.name, sub: c.result }); });
     if (launched) {
       rows.push({ t: 0, k: "ev", text: "Launch detected" });
@@ -557,11 +569,12 @@
     kv("fr-gpsfacts", "Worst DOP in flight", flightDop.length ? Math.max.apply(null, flightDop).toFixed(1) : "—");
     kv("fr-logfacts", "Log", (f.meta.logId === null ? "—" : "#" + f.meta.logId) + (f.meta.board ? ", " + f.meta.board : ""));
     kv("fr-logfacts", "Firmware", f.meta.firmware || "—");
+    if (f.meta.navFrame === "msl") kv("fr-logfacts", "Navigation altitude", "mean sea level in the log, drawn as height above the pad");
+    else if (f.meta.navFrame === "agl") kv("fr-logfacts", "Navigation altitude", "height above the pad");
     kv("fr-logfacts", "Size", (f.meta.bytes / 1024).toFixed(0) + " KiB");
     kv("fr-logfacts", "Length", fmtDur(f.tEnd - f.tStart));
     kv("fr-logfacts", "Damaged bytes skipped", String(f.meta.skippedBytes), f.meta.skippedBytes ? "v-warn" : "");
     kv("fr-logfacts", "Restarts", String(f.marks.filter(function (m) { return m.kind === "reboot"; }).length));
-    kv("fr-logfacts", "Flight area overflow", f.marks.some(function (m) { return m.kind === "overflow"; }) ? "yes" : "no");
     const total = f.records.reduce(function (s, r) { return s + r.bytes; }, 0);
     f.records.slice().sort(function (a, b) { return b.bytes - a.bytes; }).forEach(function (r) {
       const row = el("div", "rec");
@@ -589,6 +602,15 @@
     });
   }
 
-  root.FlightReview = { mount: mount, derive: derive, openFromAddress: openFromAddress };
+  // A close with a reason shows its close_reason name in words (power on, rocket found), or its number when the
+  // name is unknown; reason 0 stays "Log closed". The Bench list words it the same way (#1076).
+  function markText(m) {
+    if (m.kind === "close") {
+      return m.reason ? "Log closed: " + m.reason.replace(/_/g, " ") : "Log closed";
+    }
+    return { open: "Log opened", reboot: "Restart, log resumed" }[m.kind] || m.kind;
+  }
+
+  root.FlightReview = { mount: mount, derive: derive, openFromAddress: openFromAddress, watchFile: watchFile, markText: markText };
   if (typeof module !== "undefined") module.exports = root.FlightReview;
 })(typeof window !== "undefined" ? window : globalThis);
