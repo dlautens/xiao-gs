@@ -442,7 +442,7 @@
       const l = link();
       card.setLink(l.up);
       const h = card.html(l);
-      if (h !== shownHtml) el.innerHTML = shownHtml = h;
+      if (h !== shownHtml) PagePatch.patch(el, shownHtml = h); // in place: a field keeps its focus and text (#1198)
       const sum = card.summary(l.up);
       const key = JSON.stringify(sum);
       if (key !== shownSummary) {
@@ -462,7 +462,7 @@
       trk.tracker.judged("profile", card.encode(req), function (b) { return card.parse(b); }, req.writeId)
         .then(function (p) { card.answered(p); draw(); });
     };
-    // A control edited: held as the draft, with no redraw under the finger.
+    // A control edited: held as the draft. A redraw patches the card and leaves the focused field alone.
     const edited = function (ev) {
       const c = ev.target.closest && ev.target.closest("[data-fp]");
       if (!c || c.tagName === "BUTTON") return;

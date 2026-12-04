@@ -1100,7 +1100,7 @@
     let shown = "";
     const draw = function () {
       const h = session.html(Date.now());
-      if (h !== shown) el.innerHTML = shown = h;
+      if (h !== shown) PagePatch.patch(el, shown = h); // in place: a field keeps its focus and text (#1198)
     };
     const askAgain = function (cmd) {
       if (!cmd) return;
@@ -1130,7 +1130,7 @@
         draw();
       });
     };
-    // A text-log control edited: held as the draft, with no redraw under the finger.
+    // A text-log control edited: held as the draft. A redraw patches the card and leaves the focused field alone.
     const edited = function (ev) {
       const c = ev.target.closest && ev.target.closest("[data-tl]");
       if (!c || c.dataset.tl === "set") return;
