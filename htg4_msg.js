@@ -767,7 +767,7 @@ const TABLE = {
      "add": 0,
      "field": "length"
     },
-    "max": 498,
+    "max": 496,
     "name": "payload"
    },
    "head": {
@@ -831,7 +831,7 @@ const TABLE = {
     ],
     "size": 4
    },
-   "version": 2
+   "version": 3
   },
   {
    "bytes": {

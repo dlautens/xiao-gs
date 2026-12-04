@@ -29,7 +29,6 @@
   const TEXTLOG_LEVELS = ["error", "warn", "info", "debug"];
   const TEXTLOG_RESULT = ["none", "applied", "locked", "bad_write"]; // textlog_write_result
   const VERSION = 4; // the status characteristic's (proto/trk_ble_status.yaml): a list of 8 (#843), close reasons (#844)
-  const PAYLOAD_MAX = 498;
   const MTU_PREFERRED = 517;
   const STATUS_BYTES = 160;
   const LIST_MAX = 8;
@@ -65,7 +64,10 @@
     Object.keys(f.bits).forEach(function (k) { m[k] = 1 << f.bits[k]; });
     return m;
   };
-  const CHUNK_FLAG = bitsOf(C.TABLE.frame.find(function (f) { return f.name === "trk_ble_chunk"; }).head.fields.find(function (f) { return f.name === "flags"; }));
+  const CHUNK = C.TABLE.frame.find(function (f) { return f.name === "trk_ble_chunk"; });
+  const CHUNK_FLAG = bitsOf(CHUNK.head.fields.find(function (f) { return f.name === "flags"; }));
+  // The largest payload: a chunk is never more than 512 bytes, the largest attribute value a phone takes (#1156).
+  const PAYLOAD_MAX = CHUNK.bytes.max;
   const STATUS_FLAG = bitsOf(C.fieldOf("trk_ble_status", "flags"));
   const LOG_FLAG = bitsOf(C.fieldOf("trk_ble_status", "log_flags"));
   const ROOM = bitsOf(C.fieldOf("trk_ble_status", "room"));
@@ -577,12 +579,18 @@
     this.onDrop.forEach(function (fn) { fn(); });
   };
 
+  // The page's copy of one log. The Tracker's last mark ends a copy (done). The listed size is the room the log
+  // takes, a little more than the file, so it only bounds progress (channels.md, Transfer and resume; #1156). The
+  // end is the log's own (whole) when the log was closed as the send was asked; an open log sends a snapshot of what
+  // is written then, and Download again fetches the rest.
   function Receiver(logId, sizeBytes) {
     this.logId = logId >>> 0;
     this.sizeBytes = sizeBytes;
     this.offset = 0;
     this.parts = [];
-    this.done = sizeBytes === 0;
+    this.done = false;
+    this.whole = false;
+    this.closedAsked = false; // the log was closed when the running send was asked
     this.corrupt = false;
     this.truncated = false;
   }
@@ -597,7 +605,10 @@
     this.offset += chunk.payload.length;
     if (chunk.flags & CHUNK_FLAG.corrupt) this.corrupt = true;
     if (chunk.flags & CHUNK_FLAG.truncated) this.truncated = true;
-    if (chunk.flags & CHUNK_FLAG.last || (this.sizeBytes !== 0 && this.offset >= this.sizeBytes)) this.done = true;
+    if (chunk.flags & CHUNK_FLAG.last) {
+      this.done = true;
+      this.whole = this.closedAsked;
+    }
     return { ok: true };
   };
 
@@ -720,8 +731,8 @@
     this.state = "not connected";
     this.copies = {}; // log id -> Receiver
     this.saved = {}; // log id -> bytes saved to the phone
-    this.asked = 0; // the log the user asked to download, until it finishes, is stopped, or is refused
-    this.sending = 0; // the log a send is showing as in progress, 0 when none
+    this.asked = 0; // the log a send runs for, until the copy has the last mark, it is stopped or refused, or a send brings nothing
+    this.askedFrom = 0; // the copy's offset when that send was asked
     this.boardSending = false; // the status has reported SENDING since this ask
     this.note = "";
     this.err = "";
@@ -736,7 +747,6 @@
     this.up = up;
     this.state = text;
     if (!up) {
-      this.sending = 0;
       this.asked = 0;
       this.boardSending = false;
       this.requested = null;
@@ -820,42 +830,47 @@
       this.note = "Log " + this.discarding + " discarded by the Tracker";
       this.discarding = 0;
     }
-    // An open log grows: a copy that reached the end it had is not complete any more.
+    // The copy's progress is shown against the listed size; the last mark, not the size, ends it.
     const self = this;
     st.logs.forEach(function (l) {
       const r = self.copies[l.logId];
-      if (!r) return;
-      r.sizeBytes = l.sizeBytes;
-      r.done = r.offset >= l.sizeBytes && (!l.open || r.done);
+      if (r) r.sizeBytes = l.sizeBytes;
     });
     const sendingNow = (st.flags & STATUS_SENDING) !== 0;
-    if (sendingNow) this.boardSending = true;
     if (st.flags & STATUS_FAILED) {
       this.asked = 0;
-      this.sending = 0;
       this.boardSending = false;
       return null;
     }
     if (sendingNow) {
-      if (this.asked) this.sending = this.asked;
+      if (this.asked) this.boardSending = true;
       return null;
     }
-    // The board was sending and stopped before the copy was finished: ask again from the last good byte.
-    if (this.boardSending && this.asked) {
-      this.boardSending = false;
-      this.sending = 0;
-      const r = this.copies[this.asked];
-      if (r && !r.done) {
-        this.sending = this.asked;
-        this.say("the Tracker stopped at byte " + r.offset + " of " + r.sizeBytes + ", asking again from there");
-        return { op: OP.send, logId: r.logId, offset: r.offset };
-      }
-      return null;
+    // A status from before the send starts has SENDING off. It must not end the ask (#760).
+    if (!this.asked || !this.boardSending) return null;
+    // The send ended before the last mark (a dropped notify, a read that timed out). Ask again only when it brought
+    // something: a send that brings nothing would bring nothing again, so it stops and says so (#1156).
+    this.boardSending = false;
+    const r = this.copies[this.asked];
+    if (r.offset > this.askedFrom) {
+      this.say("the Tracker stopped at byte " + r.offset + " of about " + r.sizeBytes + ", asking again from there");
+      return this.ask(r);
     }
-    // A status from before the send starts has SENDING off. It must not cancel the ask: that race is
-    // what dropped every chunk while the page still showed 0 bytes (#760).
-    if (!this.asked) this.sending = 0;
+    this.asked = 0;
+    this.say("the Tracker's send of log " + r.logId + " ended with nothing new after byte " + r.offset + "; tap to ask again");
     return null;
+  };
+  // One send of the copy's log from its last good byte. Whether the log is closed now says whether its last mark will
+  // be the log's own end or a snapshot's.
+  Session.prototype.ask = function (r) {
+    const l = this.entry(r.logId);
+    r.closedAsked = !!l && !l.open;
+    r.done = false;
+    r.whole = false;
+    this.asked = r.logId;
+    this.askedFrom = r.offset;
+    this.boardSending = false;
+    return { op: OP.send, logId: r.logId, offset: r.offset };
   };
   // Send log X from byte N: from the start, or from where the page's copy stopped (resume after a drop).
   // Returns the command to write, or null.
@@ -864,15 +879,11 @@
     if (!l) return null;
     let r = this.copies[logId];
     if (!r) r = this.copies[logId] = new Receiver(logId, l.sizeBytes);
-    this.asked = logId;
-    this.sending = logId;
-    this.boardSending = false;
     this.note = "";
-    return { op: OP.send, logId: logId, offset: r.offset };
+    return this.ask(r);
   };
   Session.prototype.stop = function () {
     this.asked = 0;
-    this.sending = 0;
     this.boardSending = false;
     return { op: OP.stop, logId: 0, offset: 0 };
   };
@@ -880,7 +891,6 @@
   // is no longer downloading. Keep the copy so Resume can continue from the last good byte.
   Session.prototype.reaskFailed = function (err) {
     this.asked = 0;
-    this.sending = 0;
     this.boardSending = false;
     this.say("the download stopped" + (err ? ": " + err : ""));
   };
@@ -894,47 +904,35 @@
     this.err = "write failed: " + err;
   };
   // A data chunk. Returns a command to write when the page must ask again from its last good offset
-  // (a failed CRC or a gap), else null. A chunk for the log the user asked for is kept even when a
-  // status notify cleared sending. A chunk that is dropped says why, on the page and on the console.
+  // (a failed CRC or a gap), else null. A chunk that is dropped says why, on the page and on the console.
   Session.prototype.onChunk = function (chunk) {
-    if (chunk.err) {
-      const held = this.copies[this.asked] || this.copies[this.sending];
-      if (!held) {
-        this.say("dropped a chunk: " + chunk.err);
-        return null;
-      }
-      this.say("dropped a chunk: " + chunk.err + " at byte " + held.offset + ", asking again from there");
-      return { op: OP.send, logId: held.logId, offset: held.offset };
-    }
-    const r = this.copies[this.asked] || this.copies[this.sending];
+    const r = this.copies[this.asked];
     if (!r) {
-      this.say("dropped a chunk of log " + (chunk.logId >>> 0) + " at byte " + (chunk.offset >>> 0) +
-        ": no download is in progress (sending is 0)");
+      this.say("dropped a chunk" + (chunk.err ? ": " + chunk.err : " of log " + (chunk.logId >>> 0) + " at byte " + (chunk.offset >>> 0)) +
+        ": no download is asked");
       return null;
     }
-    if ((chunk.logId >>> 0) !== r.logId) {
+    if (!chunk.err && (chunk.logId >>> 0) !== r.logId) {
       this.say("dropped a chunk of log " + (chunk.logId >>> 0) + ": the download asked for log " + r.logId);
       return null;
     }
     const got = r.accept(chunk);
     if (got.ok) {
       this.note = "";
-      this.sending = r.logId;
       if (r.done) {
-        this.sending = 0;
         this.asked = 0;
         this.boardSending = false;
       }
       return null;
     }
-    this.say("chunk " + got.reason + " at byte " + r.offset + ", asking again from there");
-    return { op: OP.send, logId: r.logId, offset: r.offset };
+    this.say((chunk.err ? "dropped a chunk: " + chunk.err : "chunk " + got.reason) + " at byte " + r.offset + ", asking again from there");
+    return this.ask(r);
   };
-  // A full, checked copy: every byte of a closed log, each chunk through its CRC (WEB.md).
+  // A full, checked copy: a closed log up to its last mark, each chunk through its CRC (WEB.md).
   Session.prototype.checked = function (logId) {
     const l = this.entry(logId);
     const r = this.copies[logId];
-    return !!l && !!r && !l.open && r.done && r.offset === l.sizeBytes;
+    return !!l && !!r && !l.open && r.done && r.whole;
   };
   // Clear appears only for a checked copy that is saved to the phone.
   Session.prototype.canClear = function (logId) {
@@ -1002,7 +1000,13 @@
     if (!r) return "";
     const dmg = r.corrupt || r.truncated ? ", the log has a damaged record" : "";
     if (this.checked(logId)) return "full copy, checked" + (this.saved[logId] === r.offset ? ", saved" : ", not saved yet") + dmg;
-    return (this.sending === logId ? "downloading " : "have ") + r.offset + " of " + r.sizeBytes + " bytes" + dmg;
+    if (this.asked === logId) return "downloading " + r.offset + " of about " + r.sizeBytes + " bytes" + dmg;
+    if (r.done) {
+      const l = this.entry(logId);
+      return "a snapshot of " + r.offset + " bytes; " + (l && l.open ? "the log is still being written" : "the log has closed since") +
+        ", so Download the rest fetches what was written after" + dmg;
+    }
+    return "have " + r.offset + " of about " + r.sizeBytes + " bytes" + dmg;
   };
   // Forget all but this one: the command after a yes, then the Tracker's write answer.
   Session.prototype.forgetOthers = function () {
@@ -1069,14 +1073,16 @@
     if (!st || st.logs.length === 0) return out + '<p class="note">No log on the Tracker.</p>' + tail;
     out += st.logs.map(function (l, i) {
       const r = self.copies[l.logId];
-      const busy = self.sending === l.logId;
-      let acts = busy ? btn("stop", l.logId, "Stop") : r && self.checked(l.logId) ? "" :
-        btn("download", l.logId, r && r.offset ? "Resume from byte " + r.offset : "Download");
+      const busy = self.asked === l.logId;
+      const label = !r || !r.offset ? "Download" : r.done ? "Download the rest" : "Resume from byte " + r.offset;
+      // A snapshot of an open log that has not grown past it has nothing more to fetch yet.
+      const more = !r || !r.done || !l.open || l.sizeBytes > r.offset;
+      let acts = busy ? btn("stop", l.logId, "Stop") : (r && self.checked(l.logId)) || !more ? "" : btn("download", l.logId, label);
       if (r && r.offset) acts += btn("save", l.logId, "Save file") + btn("view", l.logId, "View flight");
       if (self.canClear(l.logId)) acts += btn("clear", l.logId, "Clear");
       if (!busy && canDiscard(l)) acts += btn("discard", l.logId, "Discard without download", "refuse");
       return '<div class="log' + (i === 0 ? " newest" : "") + '"><div class="row"><span class="k">Log ' + l.logId + (i === 0 ? ", newest" : "") +
-        '</span><span class="v">' + (l.open ? "open" : closeText(l.closeReason)) + ", " + sizeText(l.sizeBytes) + "</span></div>" +
+        '</span><span class="v">' + (l.open ? "open, still being written" : closeText(l.closeReason)) + ", " + sizeText(l.sizeBytes) + "</span></div>" +
         '<div class="row"><span class="k">Kind</span><span class="v">' + (l.flight ? "flight log" : "pad log") + "</span></div>" +
         '<div class="row"><span class="k">Start</span><span class="v">' + esc(self.startText(l, nowMs)) + "</span></div>" +
         (r ? '<div class="row"><span class="k">This phone</span><span class="v">' + esc(self.copyText(l.logId)) + "</span></div>" : "") +
