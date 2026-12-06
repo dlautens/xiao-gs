@@ -6,10 +6,10 @@
   <title>HT-G4 ground station</title>
   <!-- Which ht-g4 commit this page was mirrored from. tools/web-mirror.sh stamps it (tools/web-stamp.py); a local
        copy keeps "dev". -->
-  <meta name="htg4-page" content="f0f7a4ba">
+  <meta name="htg4-page" content="7fa46904">
   <!-- The phone page: a viewer. Used outdoors on an Android phone in Chrome,
        often one-handed, so type is large, tap targets are at least 48 px, and every colour also
-       carries a word or an icon. Self-contained: it loads only the scripts beside it. -->
+       carries a word or an icon. Self-contained: it loads only the three scripts beside it. -->
   <style>
     :root {
       --ground: #ebe8e1; --card: #fff; --ink: #16181d; --dim: #4a4d55; --line: #ebe8e1;
@@ -136,14 +136,13 @@
     <button type="button" data-view="bench">Bench</button>
     <button type="button" data-view="link">Link</button>
   </nav>
-  <!-- Generated codec (proto/gen/htg4_msg.js), the in-place redraw (patch.js), the ground station link and viewer (gs_envelope.js),
+  <!-- Generated codec (proto/gen/htg4_msg.js), the ground station link and viewer (gs_envelope.js),
        the Tracker link and log download (log_download.js) and the flight profile (flight_profile.js),
        served beside this page. -->
-  <script src="htg4_msg.js?v=f0f7a4ba"></script>
-  <script src="patch.js?v=f0f7a4ba"></script>
-  <script src="gs_envelope.js?v=f0f7a4ba"></script>
-  <script src="log_download.js?v=f0f7a4ba"></script>
-  <script src="flight_profile.js?v=f0f7a4ba"></script>
+  <script src="htg4_msg.js?v=7fa46904"></script>
+  <script src="gs_envelope.js?v=7fa46904"></script>
+  <script src="log_download.js?v=7fa46904"></script>
+  <script src="flight_profile.js?v=7fa46904"></script>
 <script>
 (function () {
   "use strict";
@@ -158,14 +157,13 @@
   const REGION = { pkt: "pkt", link: "link" }; // the other regions are r-<name>
   const shown = {};
 
-  // Patches a region in place when its text changed (patch.js), so a button stays under a finger and a field keeps
-  // what is typed in it (WEB.md, How it runs: Redraws keep his place).
+  // Writes a region only when its text changed, so a button is not replaced under a finger.
   function draw() {
     const r = viewer.regions(now());
     Object.keys(r).forEach(function (k) {
       if (shown[k] === r[k]) return;
       shown[k] = r[k];
-      PagePatch.patch($(REGION[k] || "r-" + k), r[k]);
+      $(REGION[k] || "r-" + k).innerHTML = r[k];
     });
     GsEnvelope.VIEWS.forEach(function (v) {
       $("v-" + v).classList.toggle("on", v === viewer.view);
@@ -192,11 +190,10 @@
   // The Tracker card on the Bench tab: its own Bluetooth link, for the logs, the unlock and the flight profile.
   let prof = null;
   const trk = LogDownload.bind($("tracker"), function (up) { viewer.setTracker(up); if (prof) prof.draw(); draw(); },
-    { onProfile: function (bytes) { if (prof) prof.onBytes(bytes); },
-      onRoom: function (text) { viewer.setRoom(text); draw(); } });
+    { onProfile: function (bytes) { if (prof) prof.onBytes(bytes); } });
   // The flight-profile card under it; its summary goes to the Pad tab (WEB.md, Pad tab before arming).
   prof = FlightProfile.bind($("profile"), trk, function (lines) { viewer.setProfile(lines); draw(); },
-    function (list, fromPhone) { viewer.setPresets(list, fromPhone); draw(); });
+    function (list) { viewer.setPresets(list); draw(); });
 
   // The phone's location for the ground station's distance and bearing (WEB.md, Location). Denied or
   // unavailable: nothing is sent, and the ground station shows "no phone fix".
@@ -319,14 +316,6 @@
   // After a reload, reconnect on its own where Chrome allows; otherwise the button is one tap, no list.
   if (!hilTestMode()) {
     granted().then(function (dev) { if (dev) return gs.open(dev); }).catch(function (e) { setSt(String(e.message || e), "idle"); });
-    // A Tracker this tab had connected and not disconnected (WEB.md, Connecting). No chooser.
-    if (navigator.bluetooth) {
-      trk.tracker.reconnect(navigator.bluetooth).catch(function (e) {
-        if (trk.tracker.linkRefused) trk.session.refuseLink(false);
-        else trk.session.setLink(false, String(e.message || e));
-        trk.draw();
-      });
-    }
   }
   const ticking = setInterval(tick, 1000);
   draw();

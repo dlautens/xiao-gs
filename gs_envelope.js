@@ -340,10 +340,11 @@
     accel_faulted: "Accel fault",
     accel_never_sampled: "Accel never sampled",
     logger_not_reported: "Log not reported",
+    logger_room_below_full_rate: "Log low rate",
     logger_room_short: "Log space short",
-    logger_erasing: "Erasing a deleted log",
-    logger_no_log_open: "No log open",
-    logger_writing_stopped: "Log stopped: low battery",
+    logger_flight_held: "Flight log not downloaded",
+    logger_freeing_room: "Freeing log room",
+    logger_no_log_open: "Log not recording",
     logger_flash_faulted: "Flash fault",
     logger_psram_missing: "No PSRAM: not logging",
     lora_not_reported: "LoRa not reported",
@@ -387,7 +388,7 @@
   // A launch while safe flies these states with the armed flag clear, and pyro stays locked out for
   // that whole flight. The page says so beside the state.
   const IN_FLIGHT = { boost: true, descent: true };
-  // The one state list (proto/states.yaml), packet v6. A code not here is shown as unknown.
+  // The one state list (proto/states.yaml), packet v6. A code not here, such as the retired 6, is shown as unknown.
   const STATE = {
     boot: { word: "STARTING", sub: "booting", tone: "idle", text: "starting up" },
     safe: { word: "SAFE", sub: "on pad, not armed", tone: "safe", text: "pad safe" },
@@ -423,11 +424,8 @@
   };
   // Each cmd_result put into words, with the next step for a refusal (a refusal's reason and
   // next step stay until a new command or a state change). The rocket decides; the page only reads it.
-  // worked_not_logged took effect through the reset copies while the log couldn't take its record (tracker/
-  // storage.md, Restart): it shows as worked, with what it means.
   const RESULT = {
     worked: { text: "worked" },
-    worked_not_logged: { text: "done, not logged", worked: true, next: "It took effect, but the log is full or has stopped writing, so the flight log doesn't show it." },
     wrong_phase: { text: "refused, wrong state", next: "The rocket does not take this command in its current state." },
     replay: { text: "refused, old command number", next: "Tap again. The ground station signs the rocket's next number." },
     bad_signature: { text: "refused, bad signature", next: "The ground station and the rocket must be built with the same key file." },
@@ -442,9 +440,6 @@
     no_sim: { text: "refused, sim isn't in this build", next: "Sim isn't built into the Tracker yet." },
     unknown_option: { text: "refused, this Tracker doesn't know that option", next: "Update the Tracker to the ground station's version, then tap again." },
   };
-  // No log open: only a power-up opens one (storage.md, One log per power-up), so after a delete on a full board Arm
-  // waits for a power-cycle into Safe. Said on the hard stop, so it isn't a surprise at the pad.
-  const NO_LOG_WHY = "Only a power-up opens a log: power the Tracker off and on in Safe, then Arm.";
   const ICON = {
     ok: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5l5 5L20 6.5" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     warn: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3L22.5 21h-21z" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round"/><path d="M12 10v5M12 17.6v.4" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/></svg>',
@@ -516,9 +511,7 @@
     this.restored = false; // pkt is the ground station's packet from before its restart
     this.tracker = false; // the page's own Bluetooth link to the Tracker is up
     this.profile = null; // the flight profile's Pad lines from the Tracker's read (flight_profile.js), null when not read
-    this.room = null; // the Arm check's short in words from the Tracker's status, "" with room, null with no Tracker
     this.presets = []; // the retrieval presets by number and name (setPresets), none before a read
-    this.presetsFromPhone = false; // those names are this phone's copy, not a Tracker read
     this.err = "";
     this.bondNote = null; // the last Forget other phones answer
     this.unread = false; // the newest packet could not be read
@@ -661,19 +654,12 @@
   Viewer.prototype.keepaliveSent = function (err) { this.keepalive.error = err || ""; };
   Viewer.prototype.setBle = function (s) { this.ble = s; };
   Viewer.prototype.setTracker = function (up) { this.tracker = !!up; };
-  // The Arm check's short in words from the Tracker's status ("short by 1.2 MiB: delete Log 4 (oldest)"), "" with room,
-  // or null with no Tracker connected (log_download.js roomShort). The packet carries only the item, so the GO view
-  // names what to delete from here (WEB.md, Pad tab; storage.md, Room and the Arm check).
-  Viewer.prototype.setRoom = function (text) { this.room = text === undefined ? null : text; };
   // The flight profile's Pad lines, {profile, guide}, read from the Tracker while it is connected (WEB.md, Pad tab).
   Viewer.prototype.setProfile = function (lines) { this.profile = lines || null; };
   // The retrieval presets by number and name, from the flight profile the page read from the Tracker on the
   // pad, or the one it last saved there (flight_profile.js presetList; #328). The ground station link carries
   // no names, so the preset buttons wait for them.
-  Viewer.prototype.setPresets = function (list, fromPhone) {
-    this.presets = list || [];
-    this.presetsFromPhone = !!fromPhone && this.presets.length > 0;
-  };
+  Viewer.prototype.setPresets = function (list) { this.presets = list || []; };
   // The Pad tab's flight-profile rows: the packet does not carry the profile, so they come from the Tracker.
   Viewer.prototype.profileRows = function () {
     const f = this.profile;
@@ -803,7 +789,7 @@
     if (c.state !== "echoed") return { kind: "no_reply", text: lbl.label + ": relay " + c.state };
     const name = this.Msg.enumName(this.Msg.fieldOf("lora_packet", "cmd_result"), c.result);
     const r = RESULT[name] || { text: "outcome " + c.result + " (not known to this page)" };
-    return { kind: name === "worked" || r.worked ? "worked" : "refused", text: lbl.label + " " + r.text, next: r.next || "" };
+    return { kind: name === "worked" ? "worked" : "refused", text: lbl.label + " " + r.text, next: r.next || "" };
   };
   // A tap of this page's that the relay did not send: busy (another command was held) or invalid (a
   // command or field the relay does not send). Null when the latest refusal is not this page's tap.
@@ -1057,18 +1043,13 @@
       const w = this.warnings();
       const none = '<div class="item none"><span class="name">' + (!p ? "unknown, no packet yet" : w.noData ? "no data, the health board has not reported" : "none") + "</span></div>";
       const count = function (list) { return p && !w.noData ? list.length : undefined; };
-      // The one Arm check: how much is short and the oldest log to delete, from the Tracker when it is connected.
-      const roomWhy = this.room ? "Tracker: " + this.room : this.room === "" ? "Tracker: room enough now; the rocket's next packet will say" :
-        "Connect the Tracker on the Bench tab to see how much is short and which log to delete";
       return old + card("2. Rocket",
         row("State", st.text) +
         row("Retrieval latch", p ? (fl.retrieval_latch ? "ON" : "off") : "unknown", fl.retrieval_latch ? "warn" : "") +
         row("Sim mode", p ? (fl.sim ? "ON" : "off") : "unknown", fl.sim ? "warn" : "") + this.profileRows()) +
         card("3. Hard stops", "", count(w.hard)) +
         (w.hard.map(function (h) {
-          return '<div class="item stop">' + ICON.stop + '<span class="name">' + esc(h.name) + '</span><span class="tag">blocks arming</span></div>' +
-            (h.key === "logger_room_short" ? '<p class="note">' + esc(roomWhy) + "</p>" : "") +
-            (h.key === "logger_no_log_open" ? '<p class="note">' + esc(NO_LOG_WHY) + "</p>" : "");
+          return '<div class="item stop">' + ICON.stop + '<span class="name">' + esc(h.name) + '</span><span class="tag">blocks arming</span></div>';
         }).join("") || none) +
         card("4. Warnings", "", count(w.warn)) +
         (w.warn.map(function (x) {
@@ -1189,8 +1170,7 @@
       '<p class="note">' + (st.state === "retrieval" ? "Changes how the rocket beacons now." : "Changes how the rocket beacons after landing.") + "</p>" +
       (this.presets.length ? this.presets.map(function (x) {
         return '<button type="button" class="big" data-press="profile" data-arg="' + x.number + '">Use preset: ' + esc(x.label) + "</button>";
-      }).join("") + (this.presetsFromPhone ? '<p class="note">These names are from this phone, not a read from the Tracker.</p>' : "")
-        : '<p class="note">The preset names come from the Tracker. Connect to it once on the pad (Bench tab) to read them.</p>') + (st.state === "retrieval" ? "" : this.lastTapHtml());
+      }).join("") : '<p class="note">The preset names come from the Tracker. Connect to it once on the pad (Bench tab) to read them.</p>') + (st.state === "retrieval" ? "" : this.lastTapHtml());
   };
   // Rocket found, unlock (#308). The first tap asks for a confirm. Confirm is the only tap that
   // returns an intent, and that intent is for the Tracker, never the ground station.

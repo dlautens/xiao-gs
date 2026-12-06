@@ -3,8 +3,8 @@
  * The flight object (what the log reader hands this file; tools/flight_review_demo.js builds one for tests):
  *   meta     {name, logId, board, firmware, sim, demo, launchUtcMs (null if unknown), bytes, skippedBytes,
  *             restarts, navFromBaro, noLaunch,
- *             navFrame  "msl" when the log has navigation records, null when navigation is absent.
- *                       alt below is height above the pad}
+ *             navFrame  "msl" or "agl": which altitude field the log recorded, null when navigation is absent.
+ *                       alt below is height above the pad either way}
  *   pad      {lat, lon, hMsl}          hMsl is the pad's height above mean sea level
  *   tStart, tEnd                       seconds from Launch, like every t below
  *   nav      {t[], alt[], vs[], poor[]}   navigation's height above the pad (m) and vertical speed (m/s)
@@ -570,6 +570,7 @@
     kv("fr-logfacts", "Log", (f.meta.logId === null ? "—" : "#" + f.meta.logId) + (f.meta.board ? ", " + f.meta.board : ""));
     kv("fr-logfacts", "Firmware", f.meta.firmware || "—");
     if (f.meta.navFrame === "msl") kv("fr-logfacts", "Navigation altitude", "mean sea level in the log, drawn as height above the pad");
+    else if (f.meta.navFrame === "agl") kv("fr-logfacts", "Navigation altitude", "height above the pad");
     kv("fr-logfacts", "Size", (f.meta.bytes / 1024).toFixed(0) + " KiB");
     kv("fr-logfacts", "Length", fmtDur(f.tEnd - f.tStart));
     kv("fr-logfacts", "Damaged bytes skipped", String(f.meta.skippedBytes), f.meta.skippedBytes ? "v-warn" : "");
@@ -601,7 +602,7 @@
     });
   }
 
-  // A close with a reason shows its close_reason name in words (power on, low battery), or its number when the
+  // A close with a reason shows its close_reason name in words (power on, rocket found), or its number when the
   // name is unknown; reason 0 stays "Log closed". The Bench list words it the same way (#1076).
   function markText(m) {
     if (m.kind === "close") {

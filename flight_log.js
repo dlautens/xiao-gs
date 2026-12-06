@@ -2,8 +2,8 @@
  * Records are read with the generated codec (proto/gen/htg4_msg.js, decodeLog); this file only
  * decides what each record means for the picture. It reads the bus-topic records the logger
  * records (trk_nav, trk_baro, gps_pvt, reported_state, trk_event, valid_command, time_model) and the
- * log's own marks, header, name and text lines. trk_nav's altitude is alt_msl_m (mean sea level); the picture's
- * navigation height is above the pad. */
+ * log's own marks, header, name and text lines. trk_nav's altitude is alt_msl_m in a v2 or v3 record (mean
+ * sea level) and alt_agl_m in an older log's v1 record. The picture's navigation height is above the pad. */
 (function (root) {
   "use strict";
 
@@ -61,7 +61,7 @@
     const at = function (i) { return Number(recs[i].t_us) / 1e6 + shift[bootOf[i]]; };
 
     // Pass 2: sort each record into the flight's series, on log time (seconds since the first boot).
-    const nav = { t: [], alt: [], vs: [], poor: [] }, navBias = [], pads = [], baro = { t: [], alt: [] };
+    const nav = { t: [], alt: [], vs: [], poor: [] }, navFrame = [], navBias = [], pads = [], baro = { t: [], alt: [] };
     const gps = { t: [], lat: [], lon: [], h: [], sv: [], hdop: [] }, noFix = [];
     const states = [], events = [], marks = [], text = [], byNumber = {}, cmdList = [], counts = {};
     let meta = { demo: false, sim: false, name: "", logId: null, board: "", firmware: "", launchUtcMs: null,
@@ -90,9 +90,15 @@
         case "gps_week": if (v.rx_valid) { week = v.week; leap = v.leap_s; } break;
         case "trk_nav": {
           if (!bit(L.nav, "valid", v.valid, "alt")) break;
-          nav.t.push(t); nav.alt.push(v.alt_msl_m);
-          navBias.push(bit(L.nav, "valid", v.valid, "baro_bias") ? v.baro_bias_m : null);
-          meta.navFrame = "msl";
+          // v2 records the altitude as mean sea level. v1 records the older above-ground field.
+          const msl = typeof v.alt_msl_m === "number";
+          const alt = msl ? v.alt_msl_m : v.alt_agl_m;
+          if (typeof alt !== "number") break;
+          const frame = msl ? "msl" : "agl";
+          nav.t.push(t); nav.alt.push(alt); navFrame.push(frame);
+          navBias.push(typeof v.baro_bias_m === "number" && bit(L.nav, "valid", v.valid, "baro_bias") ? v.baro_bias_m : null);
+          if (frame === "msl") meta.navFrame = "msl";
+          else if (meta.navFrame === null) meta.navFrame = "agl";
           nav.vs.push(bit(L.nav, "valid", v.valid, "vel_d") ? -v.vel_n_mps[2] : NaN);
           nav.poor.push(en(L.nav, "quality", v.quality) !== "good");
           break;
@@ -135,7 +141,7 @@
         case "valid_command": {
           const c = M.enumName(uplinkCmd, v.cmd);
           if (c === "keepalive") break;
-          // The command counter ties a command to its answer.
+          // The command counter ties a command to its answer; v1 records carry a ticket too and pair the same way.
           const entry = { t: t, name: COMMAND_NAMES[c] || c || "command " + v.cmd, result: "no answer in the log" };
           byNumber[v.cmd_number] = entry;
           cmdList.push(entry);
@@ -194,9 +200,11 @@
         return p.bias !== null && bias !== null ? p.m - (bias - p.bias) : p.m;
       };
       for (let k = 0; k < nav.alt.length; k++) nav.alt[k] -= padAt(nav.t[k], navBias[k]);
-    } else if (nav.t.length) {
-      const ref = median(before(nav.t, nav.alt));
-      for (let k = 0; k < nav.alt.length; k++) nav.alt[k] -= ref;
+    } else if (navFrame.indexOf("msl") >= 0) {
+      const mslT = [], mslAlt = [];
+      for (let k = 0; k < nav.alt.length; k++) if (navFrame[k] === "msl") { mslT.push(nav.t[k]); mslAlt.push(nav.alt[k]); }
+      const ref = median(before(mslT, mslAlt));
+      for (let k = 0; k < nav.alt.length; k++) if (navFrame[k] === "msl") nav.alt[k] -= ref;
     }
     const baroRef = median(before(baro.t, baro.alt)), gpsRef = median(before(gps.t, gps.h));
     for (let k = 0; k < baro.alt.length; k++) baro.alt[k] -= baroRef;

@@ -8,13 +8,7 @@
 (function () {
   "use strict";
   const READ_BYTES = 140;
-  const NAME_BYTES = 30; // proto/trk_profile.yaml name: UTF-8, 0-padded
-  // The expected flight time and the Boost time within it, as flight checks them (profile.hpp, check_layout;
-  // flight.md, The flight profile; #1228). The default Boost time is the firmware's (kDefaultBoostS).
-  const EXPECTED_MIN_S = 60;
-  const EXPECTED_MAX_S = 7200;
-  const BOOST_MIN_S = 1;
-  const DEFAULT_BOOST_S = 30;
+  const NAME_BYTES = 32; // proto/trk_profile.yaml name: UTF-8, 0-padded
   const PRESETS_MAX = 4; // proto/trk_profile.yaml: up to four retrieval presets
   const PRESET_NAME_BYTES = 12; // each preset's name in preset_name
   const U32_MAX = 0xffffffff;
@@ -27,9 +21,9 @@
   // holds now, starting from the first (#328). The Tracker judges each like any other write; an HT-G4 board
   // refuses the emulated Guide.
   const STANDARD = [
-    { key: "plain", label: "Plain", name: "Plain", guide: "none", seconds: 600, boostS: DEFAULT_BOOST_S, preset: 0, rawAccel: false },
-    { key: "guided", label: "Guided", name: "Guided", guide: "real", seconds: 600, boostS: DEFAULT_BOOST_S, preset: 0, rawAccel: false },
-    { key: "bench", label: "Bench, emulated Guide", name: "Bench emulated Guide", guide: "emulated", seconds: 600, boostS: DEFAULT_BOOST_S, preset: 0, rawAccel: false },
+    { key: "plain", label: "Plain", name: "Plain", guide: "none", seconds: 600, preset: 0, rawAccel: false },
+    { key: "guided", label: "Guided", name: "Guided", guide: "real", seconds: 600, preset: 0, rawAccel: false },
+    { key: "bench", label: "Bench, emulated Guide", name: "Bench emulated Guide", guide: "emulated", seconds: 600, preset: 0, rawAccel: false },
   ];
 
   // The raw 1600 Hz accelerometer log (proto/trk_profile.yaml options; tracker/sensors/accelerometer.md, Rates).
@@ -43,7 +37,7 @@
     saved: "Saved on the Tracker.",
     wrong_state: "Refused: the Tracker takes a new profile only on the pad in Safe.",
     bad_record: "Refused: the Tracker could not read that profile.",
-    out_of_range: "Refused: the expected flight time, the Boost time or a retrieval preset is outside what the Tracker accepts.",
+    out_of_range: "Refused: the expected flight time is outside what the Tracker accepts.",
     no_such_preset: "Refused: the Tracker has no such retrieval preset.",
     guide_not_in_build: "Refused: this Tracker's build does not have that Guide.",
     store_failed: "Refused: the Tracker could not save it. The last good profile stays.",
@@ -106,7 +100,7 @@
         capS: r.preset_cap_s[i], growth: r.preset_growth[i],
       });
     }
-    const parsed = {
+    return {
       defaultInUse: flags.indexOf("default_in_use") >= 0,
       judged: flags.indexOf("judged") >= 0,
       result: C.enumName(C.fieldOf("trk_ble_profile", "result"), m.result) || "unknown",
@@ -115,20 +109,16 @@
         guide: C.enumName(C.fieldOf("trk_profile", "guide"), r.guide) || "unknown",
         preset: r.start_preset,
         seconds: r.expected_flight_s,
-        boostS: r.boost_s,
         rawAccel: C.bitNames(C.fieldOf("trk_profile", "options"), r.options).indexOf("raw_accel_log") >= 0,
         name: nameOf(r.name),
         presets: presets,
       },
     };
-    // trk_ble_profile has no field today. A later codec that puts one on the read is shown, and nothing is filled in here.
-    if (typeof m.field === "string" && m.field) parsed.field = m.field;
-    return parsed;
   }
 
-  // The write: req = {writeId, guide (a profile_guide name), preset, seconds, boostS, rawAccel, name, presets},
-  // presets as parseProfile gives them ({label, fastS, windowS, firstS, capS, growth}). Values are checked first
-  // (checkRecord); the Tracker judges again.
+  // The write: req = {writeId, guide (a profile_guide name), preset, seconds, rawAccel, name, presets}, presets
+  // as parseProfile gives them ({label, fastS, windowS, firstS, capS, growth}). Values are checked only for
+  // fitting the record (checkRecord); the Tracker judges the rest.
   function encodeProfileWrite(req, M) {
     const C = codec(M);
     const name = new Uint8Array(NAME_BYTES);
@@ -143,7 +133,7 @@
       pname.set(nameBytes(p.label).slice(0, PRESET_NAME_BYTES), i * PRESET_NAME_BYTES);
     });
     const record = C.encodeWire("trk_profile", {
-      guide: guides(C)[req.guide], start_preset: req.preset, expected_flight_s: req.seconds, boost_s: req.boostS,
+      guide: guides(C)[req.guide], start_preset: req.preset, expected_flight_s: req.seconds,
       options: req.rawAccel ? 1 << rawBit : 0, presets: list.length, name: name,
       preset_fast_s: fast, preset_window_s: win, preset_first_s: first, preset_cap_s: cap,
       preset_growth: growth, preset_name: pname,
@@ -151,15 +141,11 @@
     return C.encodeWire("trk_ble_profile_write", { pad0: 0, write_id: req.writeId >>> 0, record: record });
   }
 
-  // Why a record can't be put into the write, or "". The expected flight time and the Boost time are checked as
-  // flight checks them; for the rest, only what the bytes can hold: the Tracker judges the preset ranges, the
-  // starting preset and whether its build has the Guide.
+  // Why a record can't be put into the write, or "". Only what the bytes can hold: the Tracker judges
+  // the expected flight time's range, the preset and whether its build has the Guide.
   function checkRecord(rec, M) {
-    if (!Number.isInteger(rec.seconds) || rec.seconds < EXPECTED_MIN_S || rec.seconds > EXPECTED_MAX_S) {
-      return "Expected flight time: " + EXPECTED_MIN_S / 60 + " to " + EXPECTED_MAX_S / 60 + " minutes, in whole seconds.";
-    }
-    if (!Number.isInteger(rec.boostS) || rec.boostS < BOOST_MIN_S || rec.boostS > rec.seconds) {
-      return "Boost time: whole seconds, from " + BOOST_MIN_S + " up to the expected flight time.";
+    if (!Number.isInteger(rec.seconds) || rec.seconds < 1 || rec.seconds > U16_MAX) {
+      return "Expected flight time: a number of minutes, up to " + Math.floor(U16_MAX / 60) + ".";
     }
     if (nameBytes(rec.name).length > NAME_BYTES) return "Name or note: at most " + NAME_BYTES + " bytes.";
     if (!(rec.guide in guides(M))) return "Pick a Guide choice.";
@@ -195,12 +181,10 @@
     return p ? p.label : "preset " + n;
   }
 
-  // The Tracker's answer to a write, as the line the page shows. The result does not name a field (#1200).
-  // When a read carries one (p.field), the line names it; the page does not invent a name.
+  // The Tracker's answer to a write, as the line the page shows.
   function answerText(p) {
     if (p.err) return "Profile not sent: " + p.err;
-    const line = RESULT[p.result] || "The Tracker gave no answer to the profile write.";
-    return p.field ? p.field + ": " + line : line;
+    return RESULT[p.result] || "The Tracker gave no answer to the profile write.";
   }
 
   /* The flight profile as the page shows it. The page's only state is the draft in the builder's controls
@@ -213,9 +197,7 @@
     this.pending = null; // the last write sent, kept once the Tracker answers saved
     this.read = null; // parseProfile of the Tracker's read, {err}, or null before one
     this.draft = {}; // field -> what the control holds before Send
-    this.note = ""; // why a send was not made (the values do not fit the record)
-    this.answer = ""; // the Tracker's answer to the last send, shown on the On the Tracker card
-    this.answerBad = false;
+    this.note = ""; // the Tracker's answer to the last Send
     this.writeId = (Date.now() >>> 0) || 1; // names each write; the read answers with it
   }
   // The Tracker link dropped: nothing is known about the Tracker's profile until the next read.
@@ -223,8 +205,6 @@
     if (up) return;
     this.read = null;
     this.note = "";
-    this.answer = "";
-    this.answerBad = false;
   };
   // The Tracker's read, raw: at connect (null on a build with no profile characteristic).
   Card.prototype.onBytes = function (bytes) {
@@ -232,10 +212,7 @@
   };
   Card.prototype.onRead = function (p) {
     this.read = p;
-    if (p.err) return;
-    this.draft = {};
-    this.answer = p.judged ? answerText(p) : "";
-    this.answerBad = !!(this.answer && p.result !== "saved");
+    if (!p.err) this.draft = {};
   };
   // The retrieval presets by number and name: the Tracker's, else the last profile this phone saved on it, else
   // none. The Flight tab's preset buttons use them (the ground station link carries no names).
@@ -243,11 +220,6 @@
     if (this.read && !this.read.err && this.read.record.presets.length) return this.read.record.presets;
     const saved = this.saved();
     return saved ? saved.presets.map(function (p, i) { return Object.assign({ number: i }, p); }) : [];
-  };
-  // True when presetList came from this phone's copy, because the Tracker has not been read.
-  Card.prototype.presetsFromPhone = function () {
-    if (this.read && !this.read.err && this.read.record.presets.length) return false;
-    return !!this.saved();
   };
   // The last profile the Tracker saved from this phone, as a write request without its id, or null.
   Card.prototype.saved = function () {
@@ -315,12 +287,11 @@
   };
   // What the builder's controls show: the draft over the record on the Tracker.
   Card.prototype.shown = function () {
-    const have = this.read && !this.read.err ? this.read.record : { guide: "none", preset: 0, seconds: 600, boostS: DEFAULT_BOOST_S, rawAccel: false, name: "" };
+    const have = this.read && !this.read.err ? this.read.record : { guide: "none", preset: 0, seconds: 600, rawAccel: false, name: "" };
     const d = this.draft;
     return {
       name: d.name !== undefined ? d.name : have.name,
       minutes: d.minutes !== undefined ? d.minutes : String(have.seconds / 60),
-      boost: d.boost !== undefined ? d.boost : String(have.boostS),
       guide: d.guide !== undefined ? d.guide : have.guide,
       preset: d.preset !== undefined ? d.preset : String(have.preset),
       raw: d.raw !== undefined ? d.raw : (have.rawAccel ? "on" : "off"),
@@ -334,42 +305,36 @@
     }
     this.writeId = (this.writeId + 1) >>> 0 || 1;
     this.note = "";
-    this.pending = { writeId: this.writeId, guide: rec.guide, preset: rec.preset, seconds: rec.seconds, boostS: rec.boostS, rawAccel: !!rec.rawAccel, name: rec.name, presets: rec.presets };
+    this.pending = { writeId: this.writeId, guide: rec.guide, preset: rec.preset, seconds: rec.seconds, rawAccel: !!rec.rawAccel, name: rec.name, presets: rec.presets };
     return this.pending;
   };
   // Send from the builder: the write to send, or null (and a note) when the controls don't fit the record.
   Card.prototype.send = function () {
     const v = this.shown();
     const minutes = String(v.minutes).trim() === "" ? NaN : Number(v.minutes);
-    const boost = String(v.boost).trim() === "" ? NaN : Number(v.boost);
-    return this.request({ name: v.name, seconds: Math.round(minutes * 60), boostS: boost, guide: v.guide, preset: Number(v.preset), rawAccel: v.raw === "on", presets: this.draftPresets() });
+    return this.request({ name: v.name, seconds: Math.round(minutes * 60), guide: v.guide, preset: Number(v.preset), rawAccel: v.raw === "on", presets: this.draftPresets() });
   };
   // Send again the last profile the Tracker saved from this phone (after a new image left the default in use).
   Card.prototype.resend = function () {
     const s = this.saved();
     if (!s) return null;
-    return this.request({ name: s.name, seconds: s.seconds, boostS: s.boostS, guide: s.guide, preset: s.preset, rawAccel: s.rawAccel, presets: s.presets });
+    return this.request({ name: s.name, seconds: s.seconds, guide: s.guide, preset: s.preset, rawAccel: s.rawAccel, presets: s.presets });
   };
   // Send a standard profile as it is.
   Card.prototype.sendStandard = function (key) {
     const s = STANDARD.find(function (x) { return x.key === key; });
     if (!s) return null;
-    return this.request({ name: s.name, seconds: s.seconds, boostS: s.boostS, guide: s.guide, preset: s.preset, rawAccel: s.rawAccel, presets: this.heldPresets() });
+    return this.request({ name: s.name, seconds: s.seconds, guide: s.guide, preset: s.preset, rawAccel: s.rawAccel, presets: this.heldPresets() });
   };
   // The presets a write carries: the ones on the Tracker, sent back as they are.
   Card.prototype.heldPresets = function () {
     return this.read && !this.read.err ? this.read.record.presets : [];
   };
-  // The Tracker's answer to a Send: its line on the On the Tracker card, and the profile it now holds.
-  // A refusal keeps the draft, so what was sent stays in the builder (#1200). A save clears it.
+  // The Tracker's answer to a Send: its line, and the profile it now holds.
   Card.prototype.answered = function (p) {
-    this.answer = answerText(p);
-    this.answerBad = p.result !== "saved";
-    this.note = "";
+    this.note = answerText(p);
     if (p.err) return;
-    this.read = p;
-    if (p.result !== "saved") return;
-    this.draft = {};
+    this.onRead(p);
     // Kept on this phone once the Tracker says it saved this very write.
     const w = this.pending;
     if (w && p.result === "saved" && p.writeId === w.writeId && this.store) {
@@ -399,40 +364,21 @@
       guide: GUIDE[r.guide] || "Guide " + r.guide,
     };
   };
-  function rowOf(k, v, bad) {
-    return '<div class="row"><span class="k">' + esc(k) + '</span><span class="v' + (bad ? " v-stop" : "") + '">' + esc(v) + "</span></div>";
-  }
-  // This phone's copy of the last profile the Tracker saved, kept apart from the Tracker's read (WEB.md, Bench tab).
-  // The resend is offered only while the Tracker reads the default and reports Safe.
-  Card.prototype.phoneCard = function (link) {
-    const saved = this.saved();
-    if (!saved) return "";
-    const up = !!(link && link.up);
-    const offer = up && link.safe && this.read && !this.read.err && this.read.defaultInUse;
-    const where = up ? "Saved on this phone, separate from the Tracker read." : "Saved on this phone. The Tracker is not connected, so this is not its profile.";
-    return "<h2>On this phone</h2>" + '<div class="card">' +
-      rowOf("Last saved", (saved.name || "no name") + ", " + saved.presets.length + " presets") +
-      '<p class="note">' + esc(where) + "</p>" +
-      (offer ? '<p class="note">The Tracker holds the default, as after a new image. Send the profile this phone last saved on it.</p>' +
-        '<div class="btns"><button type="button" data-fp="resend">Send saved profile again</button></div>' : "") +
-      "</div>";
-  };
   // The Bench tab's flight-profile card. link = {up, safe}: the Tracker link, and whether its status reports
   // Safe. Send buttons show only while both hold (WEB.md, Bench tab); the Tracker judges the write.
   Card.prototype.html = function (link) {
-    if (!link || !link.up) return this.phoneCard(link);
+    if (!link || !link.up) return "";
     let out = "<h2>Flight profile</h2>";
     const p = this.read;
-    if (!p) return out + '<p class="note">Reading the flight profile.</p>' + this.phoneCard(link);
-    if (p.err) return out + '<p class="note bad">' + esc(p.err) + "</p>" + this.phoneCard(link);
+    if (!p) return out + '<p class="note">Reading the flight profile.</p>';
+    if (p.err) return out + '<p class="note bad">' + esc(p.err) + "</p>";
     const self = this;
-    const row = function (k, v) { return rowOf(k, v, false); };
+    const row = function (k, v) { return '<div class="row"><span class="k">' + esc(k) + '</span><span class="v">' + esc(v) + "</span></div>"; };
     const r = p.record;
     out += '<div class="card">' +
       row("On the Tracker", p.defaultInUse ? "the default, none saved" : r.name || "saved, no name") +
-      row("Expected flight", minutesText(r.seconds)) + row("Boost time", r.boostS + " s") + row("Guide", GUIDE[r.guide] || r.guide) +
-      row("Retrieval preset", presetText(this.presetList(), r.preset)) + row("Raw accelerometer log", RAW[r.rawAccel ? "on" : "off"]) +
-      (this.answer ? rowOf("Answer", this.answer, this.answerBad) : "") + "</div>";
+      row("Expected flight", minutesText(r.seconds)) + row("Guide", GUIDE[r.guide] || r.guide) +
+      row("Retrieval preset", presetText(this.presetList(), r.preset)) + row("Raw accelerometer log", RAW[r.rawAccel ? "on" : "off"]) + "</div>";
     const v = this.shown();
     const opts = function (list, now) {
       return list.map(function (x) {
@@ -455,19 +401,22 @@
         (rows.length > 1 && link.safe ? '<div class="btns"><button type="button" data-fp="del-preset" data-key="' + i + '">Remove preset ' + (i + 1) + "</button></div>" : "") + "</div>";
     }).join("");
     out += "<h2>Build a profile</h2>" + '<div class="card fp">' +
-      '<label>Name or note <input type="text" maxlength="' + NAME_BYTES + '" data-fp="name" value="' + esc(v.name) + '"></label>' +
-      '<label>Expected flight, minutes <input type="number" min="' + EXPECTED_MIN_S / 60 + '" max="' + EXPECTED_MAX_S / 60 +
-      '" step="any" inputmode="decimal" data-fp="minutes" value="' + esc(v.minutes) + '"></label>' +
-      '<label>Boost time, seconds <input type="number" min="' + BOOST_MIN_S + '" step="1" inputmode="numeric" data-fp="boost" value="' + esc(v.boost) + '"></label>' +
+      '<label>Name or note <input type="text" data-fp="name" value="' + esc(v.name) + '"></label>' +
+      '<label>Expected flight, minutes <input type="number" min="1" step="any" inputmode="decimal" data-fp="minutes" value="' + esc(v.minutes) + '"></label>' +
       '<label>Guide <select data-fp="guide">' + guideOpts + "</select></label>" +
       '<label>Starting retrieval preset <select data-fp="preset">' + presetOpts + "</select></label>" +
       "<h3>Retrieval presets</h3>" + '<p class="note">Each preset is a wake schedule after landing. In flight, pick one on the Flight tab.</p>' + presetRows +
       (rows.length < PRESETS_MAX && link.safe ? '<div class="btns"><button type="button" data-fp="add-preset">Add a preset</button></div>' : "") +
       '<label>Raw accelerometer log <select data-fp="raw">' + opts([["off", RAW.off], ["on", RAW.on]], v.raw) + "</select></label>" +
       (link.safe ? '<div class="btns"><button type="button" data-fp="send">Send to Tracker</button></div>' : "") + "</div>";
-    out += this.phoneCard(link);
+    const saved = this.saved();
+    if (p.defaultInUse && saved && link.safe) {
+      out += "<h2>Saved on this phone</h2>" + '<div class="card">' + row("Last saved", (saved.name || "no name") + ", " + saved.presets.length + " presets") +
+        '<p class="note">The Tracker holds the default, as after a new image. Send the profile this phone last saved on it.</p>' +
+        '<div class="btns"><button type="button" data-fp="resend">Send saved profile again</button></div></div>';
+    }
     out += "<h2>Standard profiles</h2>" + '<div class="card">' + STANDARD.map(function (s) {
-      return '<div class="fpstd">' + row(s.label, minutesText(s.seconds) + ", Boost " + s.boostS + " s, " + GUIDE[s.guide] + ", " + presetText(self.presetList(), s.preset)) +
+      return '<div class="fpstd">' + row(s.label, minutesText(s.seconds) + ", " + GUIDE[s.guide] + ", " + presetText(self.presetList(), s.preset)) +
         (link.safe ? '<div class="btns"><button type="button" data-fp="std" data-key="' + esc(s.key) + '">Send ' + esc(s.label) + "</button></div>" : "") + "</div>";
     }).join("") + "</div>";
     if (!link.safe) out += '<p class="note">Send is offered only while the Tracker reports Safe.</p>';
@@ -475,9 +424,8 @@
   };
 
   // The page's wiring: the card in region el, beside log_download.js's Tracker card trk ({session, tracker}).
-  // onSummary(lines) gets the Pad tab's lines whenever they change, and onPresets(list, fromPhone) the retrieval
-  // presets by number and name (Card.presetList). fromPhone is true when those names are this phone's copy.
-  // Feed the Tracker's read in with onBytes.
+  // onSummary(lines) gets the Pad tab's lines whenever they change, and onPresets(list) the retrieval presets
+  // by number and name (Card.presetList). Feed the Tracker's read in with onBytes.
   function bind(el, trk, onSummary, onPresets) {
     const card = new Card({});
     const M = card.M;
@@ -494,7 +442,7 @@
       const l = link();
       card.setLink(l.up);
       const h = card.html(l);
-      if (h !== shownHtml) PagePatch.patch(el, shownHtml = h); // in place: a field keeps its focus and text (#1198)
+      if (h !== shownHtml) el.innerHTML = shownHtml = h;
       const sum = card.summary(l.up);
       const key = JSON.stringify(sum);
       if (key !== shownSummary) {
@@ -502,11 +450,10 @@
         if (onSummary) onSummary(sum);
       }
       const list = card.presetList().map(function (x) { return { number: x.number, label: x.label }; });
-      const fromPhone = card.presetsFromPhone();
-      const pkey = JSON.stringify(list) + (fromPhone ? ":phone" : "");
+      const pkey = JSON.stringify(list);
       if (pkey !== shownPresets) {
         shownPresets = pkey;
-        if (onPresets) onPresets(list, fromPhone);
+        if (onPresets) onPresets(list);
       }
     };
     const run = function (req) {
@@ -515,7 +462,7 @@
       trk.tracker.judged("profile", card.encode(req), function (b) { return card.parse(b); }, req.writeId)
         .then(function (p) { card.answered(p); draw(); });
     };
-    // A control edited: held as the draft. A redraw patches the card and leaves the focused field alone.
+    // A control edited: held as the draft, with no redraw under the finger.
     const edited = function (ev) {
       const c = ev.target.closest && ev.target.closest("[data-fp]");
       if (!c || c.tagName === "BUTTON") return;
@@ -539,7 +486,6 @@
   const FlightProfile = {
     STANDARD: STANDARD,
     NAME_BYTES: NAME_BYTES,
-    DEFAULT_BOOST_S: DEFAULT_BOOST_S,
     SAVED_KEY: SAVED_KEY,
     parseProfile: parseProfile,
     encodeProfileWrite: encodeProfileWrite,
