@@ -1398,7 +1398,13 @@ const TABLE = {
     },
     {
      "count": 1,
-     "name": "pad0",
+     "enum": {
+      "exact": 2,
+      "lower_bound": 3,
+      "not_recorded": 0,
+      "pad_start": 1
+     },
+     "name": "time_from",
      "offset": 15,
      "type": "u8",
      "unit": "1"

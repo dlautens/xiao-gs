@@ -106,7 +106,7 @@
         capS: r.preset_cap_s[i], growth: r.preset_growth[i],
       });
     }
-    return {
+    const parsed = {
       defaultInUse: flags.indexOf("default_in_use") >= 0,
       judged: flags.indexOf("judged") >= 0,
       result: C.enumName(C.fieldOf("trk_ble_profile", "result"), m.result) || "unknown",
@@ -121,6 +121,9 @@
         presets: presets,
       },
     };
+    // trk_ble_profile has no field today. A later codec that puts one on the read is shown, and nothing is filled in here.
+    if (typeof m.field === "string" && m.field) parsed.field = m.field;
+    return parsed;
   }
 
   // The write: req = {writeId, guide (a profile_guide name), preset, seconds, boostS, rawAccel, name, presets},
@@ -192,10 +195,12 @@
     return p ? p.label : "preset " + n;
   }
 
-  // The Tracker's answer to a write, as the line the page shows.
+  // The Tracker's answer to a write, as the line the page shows. The result does not name a field (#1200).
+  // When a read carries one (p.field), the line names it; the page does not invent a name.
   function answerText(p) {
     if (p.err) return "Profile not sent: " + p.err;
-    return RESULT[p.result] || "The Tracker gave no answer to the profile write.";
+    const line = RESULT[p.result] || "The Tracker gave no answer to the profile write.";
+    return p.field ? p.field + ": " + line : line;
   }
 
   /* The flight profile as the page shows it. The page's only state is the draft in the builder's controls
@@ -208,7 +213,9 @@
     this.pending = null; // the last write sent, kept once the Tracker answers saved
     this.read = null; // parseProfile of the Tracker's read, {err}, or null before one
     this.draft = {}; // field -> what the control holds before Send
-    this.note = ""; // the Tracker's answer to the last Send
+    this.note = ""; // why a send was not made (the values do not fit the record)
+    this.answer = ""; // the Tracker's answer to the last send, shown on the On the Tracker card
+    this.answerBad = false;
     this.writeId = (Date.now() >>> 0) || 1; // names each write; the read answers with it
   }
   // The Tracker link dropped: nothing is known about the Tracker's profile until the next read.
@@ -216,6 +223,8 @@
     if (up) return;
     this.read = null;
     this.note = "";
+    this.answer = "";
+    this.answerBad = false;
   };
   // The Tracker's read, raw: at connect (null on a build with no profile characteristic).
   Card.prototype.onBytes = function (bytes) {
@@ -223,7 +232,10 @@
   };
   Card.prototype.onRead = function (p) {
     this.read = p;
-    if (!p.err) this.draft = {};
+    if (p.err) return;
+    this.draft = {};
+    this.answer = p.judged ? answerText(p) : "";
+    this.answerBad = !!(this.answer && p.result !== "saved");
   };
   // The retrieval presets by number and name: the Tracker's, else the last profile this phone saved on it, else
   // none. The Flight tab's preset buttons use them (the ground station link carries no names).
@@ -231,6 +243,11 @@
     if (this.read && !this.read.err && this.read.record.presets.length) return this.read.record.presets;
     const saved = this.saved();
     return saved ? saved.presets.map(function (p, i) { return Object.assign({ number: i }, p); }) : [];
+  };
+  // True when presetList came from this phone's copy, because the Tracker has not been read.
+  Card.prototype.presetsFromPhone = function () {
+    if (this.read && !this.read.err && this.read.record.presets.length) return false;
+    return !!this.saved();
   };
   // The last profile the Tracker saved from this phone, as a write request without its id, or null.
   Card.prototype.saved = function () {
@@ -343,11 +360,16 @@
   Card.prototype.heldPresets = function () {
     return this.read && !this.read.err ? this.read.record.presets : [];
   };
-  // The Tracker's answer to a Send: its line, and the profile it now holds.
+  // The Tracker's answer to a Send: its line on the On the Tracker card, and the profile it now holds.
+  // A refusal keeps the draft, so what was sent stays in the builder (#1200). A save clears it.
   Card.prototype.answered = function (p) {
-    this.note = answerText(p);
+    this.answer = answerText(p);
+    this.answerBad = p.result !== "saved";
+    this.note = "";
     if (p.err) return;
-    this.onRead(p);
+    this.read = p;
+    if (p.result !== "saved") return;
+    this.draft = {};
     // Kept on this phone once the Tracker says it saved this very write.
     const w = this.pending;
     if (w && p.result === "saved" && p.writeId === w.writeId && this.store) {
@@ -377,21 +399,40 @@
       guide: GUIDE[r.guide] || "Guide " + r.guide,
     };
   };
+  function rowOf(k, v, bad) {
+    return '<div class="row"><span class="k">' + esc(k) + '</span><span class="v' + (bad ? " v-stop" : "") + '">' + esc(v) + "</span></div>";
+  }
+  // This phone's copy of the last profile the Tracker saved, kept apart from the Tracker's read (WEB.md, Bench tab).
+  // The resend is offered only while the Tracker reads the default and reports Safe.
+  Card.prototype.phoneCard = function (link) {
+    const saved = this.saved();
+    if (!saved) return "";
+    const up = !!(link && link.up);
+    const offer = up && link.safe && this.read && !this.read.err && this.read.defaultInUse;
+    const where = up ? "Saved on this phone, separate from the Tracker read." : "Saved on this phone. The Tracker is not connected, so this is not its profile.";
+    return "<h2>On this phone</h2>" + '<div class="card">' +
+      rowOf("Last saved", (saved.name || "no name") + ", " + saved.presets.length + " presets") +
+      '<p class="note">' + esc(where) + "</p>" +
+      (offer ? '<p class="note">The Tracker holds the default, as after a new image. Send the profile this phone last saved on it.</p>' +
+        '<div class="btns"><button type="button" data-fp="resend">Send saved profile again</button></div>' : "") +
+      "</div>";
+  };
   // The Bench tab's flight-profile card. link = {up, safe}: the Tracker link, and whether its status reports
   // Safe. Send buttons show only while both hold (WEB.md, Bench tab); the Tracker judges the write.
   Card.prototype.html = function (link) {
-    if (!link || !link.up) return "";
+    if (!link || !link.up) return this.phoneCard(link);
     let out = "<h2>Flight profile</h2>";
     const p = this.read;
-    if (!p) return out + '<p class="note">Reading the flight profile.</p>';
-    if (p.err) return out + '<p class="note bad">' + esc(p.err) + "</p>";
+    if (!p) return out + '<p class="note">Reading the flight profile.</p>' + this.phoneCard(link);
+    if (p.err) return out + '<p class="note bad">' + esc(p.err) + "</p>" + this.phoneCard(link);
     const self = this;
-    const row = function (k, v) { return '<div class="row"><span class="k">' + esc(k) + '</span><span class="v">' + esc(v) + "</span></div>"; };
+    const row = function (k, v) { return rowOf(k, v, false); };
     const r = p.record;
     out += '<div class="card">' +
       row("On the Tracker", p.defaultInUse ? "the default, none saved" : r.name || "saved, no name") +
       row("Expected flight", minutesText(r.seconds)) + row("Boost time", r.boostS + " s") + row("Guide", GUIDE[r.guide] || r.guide) +
-      row("Retrieval preset", presetText(this.presetList(), r.preset)) + row("Raw accelerometer log", RAW[r.rawAccel ? "on" : "off"]) + "</div>";
+      row("Retrieval preset", presetText(this.presetList(), r.preset)) + row("Raw accelerometer log", RAW[r.rawAccel ? "on" : "off"]) +
+      (this.answer ? rowOf("Answer", this.answer, this.answerBad) : "") + "</div>";
     const v = this.shown();
     const opts = function (list, now) {
       return list.map(function (x) {
@@ -424,12 +465,7 @@
       (rows.length < PRESETS_MAX && link.safe ? '<div class="btns"><button type="button" data-fp="add-preset">Add a preset</button></div>' : "") +
       '<label>Raw accelerometer log <select data-fp="raw">' + opts([["off", RAW.off], ["on", RAW.on]], v.raw) + "</select></label>" +
       (link.safe ? '<div class="btns"><button type="button" data-fp="send">Send to Tracker</button></div>' : "") + "</div>";
-    const saved = this.saved();
-    if (p.defaultInUse && saved && link.safe) {
-      out += "<h2>Saved on this phone</h2>" + '<div class="card">' + row("Last saved", (saved.name || "no name") + ", " + saved.presets.length + " presets") +
-        '<p class="note">The Tracker holds the default, as after a new image. Send the profile this phone last saved on it.</p>' +
-        '<div class="btns"><button type="button" data-fp="resend">Send saved profile again</button></div></div>';
-    }
+    out += this.phoneCard(link);
     out += "<h2>Standard profiles</h2>" + '<div class="card">' + STANDARD.map(function (s) {
       return '<div class="fpstd">' + row(s.label, minutesText(s.seconds) + ", Boost " + s.boostS + " s, " + GUIDE[s.guide] + ", " + presetText(self.presetList(), s.preset)) +
         (link.safe ? '<div class="btns"><button type="button" data-fp="std" data-key="' + esc(s.key) + '">Send ' + esc(s.label) + "</button></div>" : "") + "</div>";
@@ -439,8 +475,9 @@
   };
 
   // The page's wiring: the card in region el, beside log_download.js's Tracker card trk ({session, tracker}).
-  // onSummary(lines) gets the Pad tab's lines whenever they change, and onPresets(list) the retrieval presets
-  // by number and name (Card.presetList). Feed the Tracker's read in with onBytes.
+  // onSummary(lines) gets the Pad tab's lines whenever they change, and onPresets(list, fromPhone) the retrieval
+  // presets by number and name (Card.presetList). fromPhone is true when those names are this phone's copy.
+  // Feed the Tracker's read in with onBytes.
   function bind(el, trk, onSummary, onPresets) {
     const card = new Card({});
     const M = card.M;
@@ -465,10 +502,11 @@
         if (onSummary) onSummary(sum);
       }
       const list = card.presetList().map(function (x) { return { number: x.number, label: x.label }; });
-      const pkey = JSON.stringify(list);
+      const fromPhone = card.presetsFromPhone();
+      const pkey = JSON.stringify(list) + (fromPhone ? ":phone" : "");
       if (pkey !== shownPresets) {
         shownPresets = pkey;
-        if (onPresets) onPresets(list);
+        if (onPresets) onPresets(list, fromPhone);
       }
     };
     const run = function (req) {

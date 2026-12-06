@@ -338,23 +338,128 @@
   // The one connection to the Tracker (channels.md, Log download): status notifications, the commands
   // characteristic, data chunks and the unlock. hooks: onStatus(parsed), onChunk(parsed), onState(up, text).
   const NAMES = [DEVICE_NAME, "HTG4-TRK"]; // the XIAO and the HT-G4 board (channels.md, The GATT layout)
+  // The device id of a Tracker this tab connected and has not disconnected, so a reload reconnects it
+  // (WEB.md, Connecting and What it keeps). Disconnect clears it. sessionStorage dies with the tab.
+  const TRACKER_ID_KEY = "htg4.tracker.deviceId";
+  function idStore() {
+    try {
+      return typeof sessionStorage !== "undefined" ? sessionStorage : null;
+    } catch (e) {
+      return null;
+    }
+  }
+  function rememberedTrackerId() {
+    const s = idStore();
+    return s ? s.getItem(TRACKER_ID_KEY) || "" : "";
+  }
+  function rememberTracker(id) {
+    const s = idStore();
+    if (!s) return;
+    if (id) s.setItem(TRACKER_ID_KEY, id);
+    else s.removeItem(TRACKER_ID_KEY);
+  }
+  function deviceFilters() {
+    return {
+      filters: NAMES.map(function (n) { return { name: n }; }).concat([{ services: [SERVICE] }]),
+      optionalServices: [SERVICE],
+    };
+  }
   function Tracker(hooks) {
     this.hooks = hooks;
     this.dev = null;
     this.chr = null; // { status, commands, data, unlock, textlog, profile }
+    this.held = null; // a device whose connect failed: Try again uses it, Pair again does not
+    this.linkRefused = false; // the last connect failed on a device this page already held
+    this.repairFailed = false; // Pair again failed too: the page says to forget the phone in Android settings
     this.watched = null;
     this.writing = Promise.resolve();
   }
   Tracker.prototype.connected = function () {
     return !!this.chr && !!this.dev && !!this.dev.gatt && this.dev.gatt.connected;
   };
-  // Opens the device list (or reuses the device picked before) and subscribes.
+  // A device Chrome already granted this page (getDevices), or null. The remembered id wins; otherwise the
+  // first Tracker name, so Connect Tracker does not open the chooser (WEB.md, Connecting).
+  Tracker.prototype.grantedTracker = async function (bluetooth) {
+    if (!bluetooth || typeof bluetooth.getDevices !== "function") return null;
+    const all = await bluetooth.getDevices();
+    const id = rememberedTrackerId();
+    if (id) {
+      const named = all.find(function (d) { return d.id === id; });
+      if (named) return named;
+    }
+    return all.find(function (d) { return NAMES.indexOf(d.name) >= 0; }) || null;
+  };
+  // After a reload, reconnect the Tracker this tab had connected and not disconnected. No chooser.
+  // Resolves false when there is nothing to reconnect.
+  Tracker.prototype.reconnect = async function (bluetooth) {
+    const id = rememberedTrackerId();
+    if (!id || !bluetooth || typeof bluetooth.getDevices !== "function") return false;
+    const all = await bluetooth.getDevices();
+    const dev = all.find(function (d) { return d.id === id; });
+    if (!dev) return false;
+    try {
+      await this.open(dev);
+      return true;
+    } catch (e) {
+      this.fail(e, dev, false);
+    }
+  };
+  // Connect: the device already open on this page, else one Chrome granted, else the chooser.
   Tracker.prototype.connect = async function (bluetooth) {
-    const dev = (this.dev && !this.dev.cable && this.dev) || await bluetooth.requestDevice({
-      filters: NAMES.map(function (n) { return { name: n }; }).concat([{ services: [SERVICE] }]),
-      optionalServices: [SERVICE],
-    });
-    return this.open(dev);
+    if (this.dev && !this.dev.cable) {
+      try {
+        return await this.open(this.dev);
+      } catch (e) {
+        this.fail(e, this.dev, false);
+      }
+    }
+    const granted = await this.grantedTracker(bluetooth);
+    if (granted) {
+      try {
+        return await this.open(granted);
+      } catch (e) {
+        this.fail(e, granted, false);
+      }
+    }
+    return this.pair(bluetooth);
+  };
+  // The chooser and the PIN. again is true when this follows a connect the Tracker did not accept.
+  Tracker.prototype.pair = async function (bluetooth) {
+    const again = !!(this.held || this.linkRefused);
+    if (!bluetooth || typeof bluetooth.requestDevice !== "function") throw new Error("no Web Bluetooth (need Chrome, HTTPS)");
+    const dev = await bluetooth.requestDevice(deviceFilters());
+    try {
+      return await this.open(dev);
+    } catch (e) {
+      this.fail(e, dev, again);
+    }
+  };
+  // The same device again, for a rocket that was out of range.
+  Tracker.prototype.retry = async function () {
+    if (!this.held) throw new Error("no Tracker to try again");
+    try {
+      return await this.open(this.held);
+    } catch (e) {
+      this.fail(e, this.held, false);
+    }
+  };
+  // Remember the failure and drop the device connect() would reuse. repair: Pair again already failed.
+  Tracker.prototype.fail = function (e, dev, repair) {
+    this.held = dev || this.held;
+    this.dev = null;
+    this.chr = null;
+    this.linkRefused = true;
+    this.repairFailed = !!repair;
+    throw e;
+  };
+  // Release the link on purpose (WEB.md, Bench tab). A reload does not bring it back.
+  Tracker.prototype.disconnect = function () {
+    rememberTracker("");
+    this.held = null;
+    this.linkRefused = false;
+    this.repairFailed = false;
+    const dev = this.dev;
+    if (dev && dev.gatt && typeof dev.gatt.disconnect === "function") dev.gatt.disconnect();
   };
   // The same link over a USB cable (Web Serial): the port picker, then the USB command mode.
   Tracker.prototype.connectCable = async function (serial) {
@@ -394,6 +499,10 @@
     }
     this.dev = dev;
     this.chr = chr;
+    this.held = null;
+    this.linkRefused = false;
+    this.repairFailed = false;
+    if (!dev.cable && dev.id) rememberTracker(dev.id);
     h.onState(true, "connected to " + (dev.name || "the Tracker"));
     h.onStatus(parseStatus(await chr.status.readValue()));
     if (h.onTextlog) {
@@ -763,6 +872,7 @@
     this.starts = {}; // log id -> {offset, us}: the start read from the copy at that many bytes
     this.status = null;
     this.up = false;
+    this.stale = false; // a connect of a device this page held failed: Try again and Pair again
     this.state = "not connected";
     this.copies = {}; // log id -> Receiver
     this.saved = {}; // log id -> bytes saved to the phone
@@ -783,6 +893,7 @@
   Session.prototype.setLink = function (up, text) {
     this.up = up;
     this.state = text;
+    if (up) this.stale = false;
     if (!up) {
       this.asked = 0;
       this.boardSending = false;
@@ -790,6 +901,14 @@
       this.textlog = null;
       this.textNote = "";
     }
+  };
+  // The Tracker did not accept a device this page already held (WEB.md, Connecting). repairFailed: Pair again
+  // failed too, so the phone's own Bluetooth settings have to forget XIAO-LOG.
+  Session.prototype.refuseLink = function (repairFailed) {
+    this.setLink(false, repairFailed
+      ? "The phone's pairing with the Tracker still fails. In Android Bluetooth settings, forget XIAO-LOG, then tap Pair again and enter the PIN."
+      : "The Tracker did not accept this phone. If you ran forget on the rocket, the pairing is gone: tap Pair again and enter the PIN. If the rocket is out of range, move closer and tap Try again.");
+    this.stale = true;
   };
   // Storage's verdict, notified for each mark copied or delete. It answers the request this page sent when its op and
   // log match; any other (a request from the console, a late one) is not shown. A refusal changes nothing, so this
@@ -1059,13 +1178,13 @@
     if (!r) return "";
     const dmg = r.corrupt || r.truncated ? ", the log has a damaged record" : "";
     if (this.checked(logId)) return "full copy, checked" + (this.saved[logId] === r.offset ? ", saved" : ", not saved yet") + dmg;
-    if (this.asked === logId) return "downloading " + r.offset + " of about " + r.sizeBytes + " bytes" + dmg;
+    if (this.asked === logId) return "downloading " + sizeText(r.offset) + " of about " + sizeText(r.sizeBytes) + dmg;
     if (r.done) {
       const l = this.entry(logId);
-      return "a snapshot of " + r.offset + " bytes; " + (l && l.open ? "the log is still being written" : "the log has closed since") +
+      return "a snapshot of " + sizeText(r.offset) + "; " + (l && l.open ? "the log is still being written" : "the log has closed since") +
         ", so Download the rest fetches what was written after" + dmg;
     }
-    return "have " + r.offset + " of about " + r.sizeBytes + " bytes" + dmg;
+    return "have " + sizeText(r.offset) + " of about " + sizeText(r.sizeBytes) + dmg;
   };
   // Forget all but this one: the command after a yes, then the Tracker's write answer.
   Session.prototype.forgetOthers = function () {
@@ -1119,13 +1238,16 @@
       out += roomLines(st).map(function (x) {
         return '<div class="row"><span class="k">' + esc(x.k) + '</span><span class="v' + (x.kind ? " v-" + x.kind : "") + '">' + esc(x.text) + "</span></div>";
       }).join("");
+      out += '<div class="row"><span class="k">Bluetooth</span><span class="v">MTU ' + (st.attMtu >>> 0) + ", chunk " + esc(sizeText(st.chunkPayload)) + "</span></div>";
     }
     out += "</div>";
     if (!this.up) {
-      return out + '<div class="btns">' + btn("connect", 0, "Connect Tracker") + btn("cable", 0, "Connect by cable") + "</div>" +
+      const pick = this.stale ? btn("retry", 0, "Try again") + btn("pair", 0, "Pair again") : btn("connect", 0, "Connect Tracker");
+      return out + '<div class="btns">' + pick + btn("cable", 0, "Connect by cable") + "</div>" +
         '<p class="note">A second Bluetooth link, to the rocket itself: on the pad while safe, or in Retrieval after Turn on rocket Bluetooth. ' +
         "By cable: a USB cable from a computer running Chrome to the Tracker; no Bluetooth or Find needed.</p>";
     }
+    out += '<div class="btns"><button type="button" data-trk="disconnect">Disconnect</button></div>';
     out += statusReasons(st ? st.flags : 0).map(function (t) { return '<p class="note bad">' + esc(t) + "</p>"; }).join("");
     const bonds = '<h2>Paired phones</h2><div class="btns"><button type="button" class="refuse" data-bond="forget">Forget other phones</button></div>';
     const tail = (this.note ? '<p class="note">' + esc(this.note) + "</p>" : "") + (this.err ? '<p class="note bad">' + esc(this.err) + "</p>" : "") + this.textlogHtml() + bonds;
@@ -1135,7 +1257,7 @@
       const r = self.copies[l.logId];
       const busy = self.asked === l.logId;
       const foreign = formatText(l);
-      const label = !r || !r.offset ? "Download" : r.done ? "Download the rest" : "Resume from byte " + r.offset;
+      const label = !r || !r.offset ? "Download" : r.done ? "Download the rest" : "Resume from " + sizeText(r.offset);
       // A snapshot of an open log that has not grown past it has nothing more to fetch yet.
       const more = !r || !r.done || !l.open || l.sizeBytes > r.offset;
       let acts = busy ? btn("stop", l.logId, "Stop") : foreign || (r && self.checked(l.logId)) || !more ? "" : btn("download", l.logId, label);
@@ -1215,6 +1337,12 @@
         draw();
         return;
       }
+      if (ev.target.closest("button[data-trk='disconnect']")) {
+        session.stale = false;
+        tracker.disconnect();
+        draw();
+        return;
+      }
       if (ev.target.closest("button[data-bond]")) {
         if (window.confirm(forgetOthersText())) {
           const cmd = session.forgetOthers();
@@ -1226,9 +1354,18 @@
       if (!b) return;
       const id = Number(b.dataset.id);
       const act = b.dataset.log;
-      if (act === "connect") {
+      if (act === "connect" || act === "pair" || act === "retry") {
         if (!navigator.bluetooth) session.setLink(false, "no Web Bluetooth (need Chrome, HTTPS)");
-        else tracker.connect(navigator.bluetooth).catch(function (e) { session.setLink(false, String(e.message || e)); draw(); });
+        else {
+          const run = act === "retry" ? tracker.retry() : act === "pair" ? tracker.pair(navigator.bluetooth) : tracker.connect(navigator.bluetooth);
+          run.catch(function (e) {
+            const cancel = (e && e.name) === "NotFoundError" || /cancel/i.test(String(e && e.message || e));
+            if (cancel && session.stale) { draw(); return; }
+            if (tracker.linkRefused && !cancel) session.refuseLink(tracker.repairFailed);
+            else session.setLink(false, String(e.message || e));
+            draw();
+          });
+        }
       } else if (act === "cable") {
         if (!navigator.serial) session.setLink(false, "no Web Serial (need Chrome on a computer)");
         else tracker.connectCable(navigator.serial).catch(function (e) { session.setLink(false, String(e.message || e)); draw(); });
@@ -1285,6 +1422,9 @@
     roomShort: roomShort,
     PAYLOAD_MAX: PAYLOAD_MAX,
     MTU_PREFERRED: MTU_PREFERRED,
+    sizeText: sizeText,
+    rememberedTrackerId: rememberedTrackerId,
+    rememberTracker: rememberTracker,
     VERSION: VERSION,
     parseStatus: parseStatus,
     parseChunk: parseChunk,

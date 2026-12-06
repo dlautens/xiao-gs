@@ -518,6 +518,7 @@
     this.profile = null; // the flight profile's Pad lines from the Tracker's read (flight_profile.js), null when not read
     this.room = null; // the Arm check's short in words from the Tracker's status, "" with room, null with no Tracker
     this.presets = []; // the retrieval presets by number and name (setPresets), none before a read
+    this.presetsFromPhone = false; // those names are this phone's copy, not a Tracker read
     this.err = "";
     this.bondNote = null; // the last Forget other phones answer
     this.unread = false; // the newest packet could not be read
@@ -669,7 +670,10 @@
   // The retrieval presets by number and name, from the flight profile the page read from the Tracker on the
   // pad, or the one it last saved there (flight_profile.js presetList; #328). The ground station link carries
   // no names, so the preset buttons wait for them.
-  Viewer.prototype.setPresets = function (list) { this.presets = list || []; };
+  Viewer.prototype.setPresets = function (list, fromPhone) {
+    this.presets = list || [];
+    this.presetsFromPhone = !!fromPhone && this.presets.length > 0;
+  };
   // The Pad tab's flight-profile rows: the packet does not carry the profile, so they come from the Tracker.
   Viewer.prototype.profileRows = function () {
     const f = this.profile;
@@ -1185,7 +1189,8 @@
       '<p class="note">' + (st.state === "retrieval" ? "Changes how the rocket beacons now." : "Changes how the rocket beacons after landing.") + "</p>" +
       (this.presets.length ? this.presets.map(function (x) {
         return '<button type="button" class="big" data-press="profile" data-arg="' + x.number + '">Use preset: ' + esc(x.label) + "</button>";
-      }).join("") : '<p class="note">The preset names come from the Tracker. Connect to it once on the pad (Bench tab) to read them.</p>') + (st.state === "retrieval" ? "" : this.lastTapHtml());
+      }).join("") + (this.presetsFromPhone ? '<p class="note">These names are from this phone, not a read from the Tracker.</p>' : "")
+        : '<p class="note">The preset names come from the Tracker. Connect to it once on the pad (Bench tab) to read them.</p>') + (st.state === "retrieval" ? "" : this.lastTapHtml());
   };
   // Rocket found, unlock (#308). The first tap asks for a confirm. Confirm is the only tap that
   // returns an intent, and that intent is for the Tracker, never the ground station.
