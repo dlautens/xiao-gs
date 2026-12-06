@@ -1,9 +1,9 @@
 /* The Tracker side of the phone page (docs/design/web/WEB.md; tracker/channels.md, Log download; #265): one
  * Bluetooth link to the Tracker (Tracker) for the log download and the rocket-found unlock, and the
  * download as the page shows it (Session). Separate from the ground station link in gs_envelope.js.
- * Wire layout is proto/trk_ble_command.yaml and trk_ble_chunk.yaml (version 2) and trk_ble_status.yaml (version 4;
+ * Wire layout is proto/trk_ble_command.yaml (version 3), trk_ble_chunk.yaml and trk_ble_status.yaml (version 5;
  * the text-log settings are trk_ble_textlog_write.yaml and trk_ble_textlog.yaml;
- * storage's verdict on a confirm or discard is trk_ble_verdict.yaml;
+ * storage's verdict on a mark copied or delete is trk_ble_verdict.yaml;
  * docs/design/tracker/channels.md, Log download). Browser: globalThis.LogDownload. Node: module.exports.
  * The page saves the file in the browser. It does not upload it anywhere. */
 (function () {
@@ -18,9 +18,8 @@
   const PROFILE = "8aa1c006-c0de-4b1e-9a11-58414f2d4753"; // the flight profile (trk_ble_profile*.yaml, #778)
   const TEXTLOG = "8aa1c007-c0de-4b1e-9a11-58414f2d4753"; // text-log settings (trk_ble_textlog*.yaml, #830)
   const TEXTLOG_BYTES = 48;
-  const VERDICT = "8aa1c008-c0de-4b1e-9a11-58414f2d4753"; // storage's verdict on a confirm or discard (trk_ble_verdict.yaml, #1077)
+  const VERDICT = "8aa1c008-c0de-4b1e-9a11-58414f2d4753"; // storage's verdict on a mark copied or delete (trk_ble_verdict.yaml, #1077)
   const VERDICT_BYTES = 16;
-  const VERDICT_DISCARDING = 1; // log_verdict discarding
   const JUDGED_POLL_MS = 200;
   const JUDGED_POLLS = 10;
   // The text logger's four paths, in its order (proto/trk_ble_textlog_write.yaml). Its radio path is the Bluetooth
@@ -28,7 +27,7 @@
   const TEXTLOG_PATHS = ["Bench (USB)", "Bluetooth", "LoRa", "Flight log"];
   const TEXTLOG_LEVELS = ["error", "warn", "info", "debug"];
   const TEXTLOG_RESULT = ["none", "applied", "locked", "bad_write"]; // textlog_write_result
-  const VERSION = 4; // the status characteristic's (proto/trk_ble_status.yaml): a list of 8 (#843), close reasons (#844)
+  const VERSION = 5; // the status characteristic's (proto/trk_ble_status.yaml): copied, the log's format and the Arm check's room (#1227)
   const MTU_PREFERRED = 517;
   const STATUS_BYTES = 160;
   const LIST_MAX = 8;
@@ -59,6 +58,13 @@
   const crc32 = C.crc32;
   const OP = C.enumOf(C.fieldOf("trk_ble_command", "op"));
   const VERDICT_OP = C.enumOf(C.fieldOf("trk_ble_verdict", "op")); // the request's op as storage names it
+  const LOG_VERDICT = C.TABLE.enums.log_verdict.values; // storage's judgement codes, by name
+  const COMMAND_FLAG = (function () {
+    const f = C.fieldOf("trk_ble_command", "flags");
+    const m = {};
+    Object.keys(f.bits).forEach(function (k) { m[k] = 1 << f.bits[k]; });
+    return m;
+  })();
   const bitsOf = function (f) {
     const m = {};
     Object.keys(f.bits).forEach(function (k) { m[k] = 1 << f.bits[k]; });
@@ -91,7 +97,10 @@
         open: (m.log_flags[i] & LOG_FLAG.open) !== 0,
         gpsTime: (m.log_flags[i] & LOG_FLAG.gps_time) !== 0,
         flight: (m.log_flags[i] & LOG_FLAG.flight) !== 0,
-        downloaded: (m.log_flags[i] & LOG_FLAG.downloaded) !== 0,
+        copied: (m.log_flags[i] & LOG_FLAG.copied) !== 0,
+        // this firmware's format, another (older or later), or unknown (from before logs carried one): only this
+        // firmware's is read, so only that one downloads (storage.md, The log, Formats)
+        format: m.log_flags[i] & LOG_FLAG.other_format ? "other" : m.log_flags[i] & LOG_FLAG.unknown_format ? "unknown" : "this",
         closeReason: m.close_reason[i],
       });
     }
@@ -101,7 +110,8 @@
       radio: m.radio,
       flags: m.flags,
       room: m.room,
-      freeBytes: m.free_bytes,
+      freeKib: m.free_kib, // storage's erased room, whole KiB rounded down, 65535 for that or more
+      needKib: m.need_kib, // the erased room an Arm needs, whole KiB rounded up, 65535 for that or more
       chunkPayload: m.chunk_payload,
       attMtu: m.att_mtu,
       logs: logs,
@@ -125,8 +135,9 @@
     };
   }
 
-  function encodeCommand(op, logId, offset, M) {
-    return codec(M).encodeWire("trk_ble_command", { op: op, pad0: 0, log_id: logId >>> 0, offset: offset >>> 0 });
+  // flags: a delete's uncopied_ok (the person confirmed deleting a log that isn't copied), else 0.
+  function encodeCommand(op, logId, offset, flags, M) {
+    return codec(M).encodeWire("trk_ble_command", { op: op, flags: (flags || 0) & 0xff, log_id: logId >>> 0, offset: offset >>> 0 });
   }
 
   function encodeChunk(logId, offset, flags, payload, M) {
@@ -152,7 +163,7 @@
     return Promise.resolve(write).then(function () { return read(UNLOCK_POLLS); });
   }
 
-  // The verdict characteristic's value (proto/trk_ble_verdict.yaml): storage's judgement of one confirm or discard,
+  // The verdict characteristic's value (proto/trk_ble_verdict.yaml): storage's judgement of one mark copied or delete,
   // notified once for each, a repeated refusal included. The page matches it to the request it sent by op and log.
   function parseVerdict(buf, M) {
     const bytes = bytesOf(buf);
@@ -165,19 +176,21 @@
     }
     return { verdict: m.verdict, logId: m.log_id, ticket: m.ticket, op: m.op };
   }
-  // storage's verdict in words (proto log_verdict). The first two are accepted: the list shows the result. The rest
-  // changed nothing. A code the page has no words for shows as its number.
-  const VERDICT_TEXT = [
-    "accepted: the Tracker marked it downloaded",
-    "accepted: the Tracker is erasing it",
-    "refused: the Tracker has no such log",
-    "refused: the rocket is not in Safe (on the pad, disarmed)",
-    "refused: the log is still open",
-    "refused: the Tracker's flash refused it",
-    "refused: only a closed flight log is discarded",
-  ];
+  // storage's verdict in words (proto log_verdict), by the enum's names. copied and deleting are accepted: the list
+  // shows the result. The rest changed nothing. A code the page has no words for shows as its number.
+  const VERDICT_WORDS = {
+    copied: "accepted: the Tracker marked it copied",
+    deleting: "accepted: the Tracker is deleting it",
+    wrong_id: "refused: the Tracker has no such log",
+    not_safe: "refused: the rocket is not in Safe (on the pad, disarmed)",
+    open: "refused: the log is still open",
+    refused: "refused: the Tracker's flash refused it",
+    not_oldest: "refused: not the oldest log",
+    not_copied: "refused: not copied, confirm to delete",
+  };
   function verdictText(code) {
-    return code >= 0 && code < VERDICT_TEXT.length ? VERDICT_TEXT[code] : "answered with code " + code;
+    const name = Object.keys(LOG_VERDICT).find(function (k) { return LOG_VERDICT[k] === code; });
+    return name && VERDICT_WORDS[name] ? VERDICT_WORDS[name] : "answered with code " + code;
   }
 
   // The text-log characteristic's read (proto/trk_ble_textlog.yaml): each path as the Tracker's text logger holds
@@ -242,7 +255,8 @@
   // The status flags as the reasons the page shows (proto/trk_ble_status.yaml flags). sending is a
   // state, not a reason, so it has no text here.
   const STATUS_REASON = [
-    [STATUS_FLAG.refused, "download refused: the Tracker sends logs only on the pad, safe, or in Retrieval"],
+    [STATUS_FLAG.refused, "download refused: the Tracker sends logs only in Safe or in Retrieval, not after its low-battery stop, " +
+      "and only in a format it reads"],
     [STATUS_FLAG.id_mismatch, "the last request named a log the Tracker does not have; the list is read again"],
     [STATUS_FLAG.bad_offset, "the last request asked for a byte past the end of the log"],
     [STATUS_FLAG.record_too_big, "a stored record is too big for one chunk"],
@@ -254,15 +268,36 @@
     return STATUS_REASON.filter(function (r) { return flags & r[0]; }).map(function (r) { return r[1]; });
   }
 
-  // The Tracker's room facts as lines (proto/trk_ble_status.yaml room, storage's logger_health flags).
-  // Which of them block or warn is flight's and the health board's (channels.md); the page only says them.
+  // The Tracker's room facts as lines (proto/trk_ble_status.yaml room, free_kib and need_kib; storage.md, Room and the
+  // Arm check). Whether they block Arm is the health board's (channels.md); the page only says them.
   function roomLines(st) {
-    const out = [{ k: "Free space", text: sizeText(st.freeBytes), kind: "" }];
+    const kib = function (n) { return sizeText(n * 1024) + (n === KIB_MAX ? " or more" : ""); };
+    const out = [{ k: "Erased room", text: kib(st.freeKib), kind: "" }, { k: "An Arm needs", text: kib(st.needKib), kind: "" }];
+    const open = (st.room & ROOM.open) !== 0;
     if (st.room & ROOM.flash_fault) out.push({ k: "Flash", text: "fault: the Tracker cannot write its log", kind: "stop" });
-    if (st.room & ROOM.flight_held) out.push({ k: "Waiting", text: "a flight log: download and clear it, or discard it, to arm", kind: "stop" });
-    if (!(st.room & ROOM.room_low_ok)) out.push({ k: "Room", text: "not enough to log a flight: download and clear", kind: "stop" });
-    else if (!(st.room & ROOM.room_full_ok)) out.push({ k: "Room", text: "low: download and clear when you can", kind: "warn" });
+    else if (!open) out.push({ k: "Log", text: "none open" + oldestText(st, ": delete "), kind: "stop" });
+    const short = roomShort(st);
+    if (short) out.push({ k: "Room", text: short, kind: "stop" });
+    if (st.room & ROOM.erasing) out.push({ k: "Erasing", text: "a delete is being erased; Arm waits until it ends", kind: "stop" });
+    if (st.room & ROOM.stopped) out.push({ k: "Writing", text: "stopped on low battery for the rest of this log", kind: "warn" });
+    else if (open && st.room & ROOM.cant_write) out.push({ k: "Writing", text: "the log is full: nothing more is written", kind: "warn" });
     return out;
+  }
+  const KIB_MAX = 65535;
+  // The oldest log on the Tracker, the one a delete takes: the last of the newest-first list, or null.
+  function oldestLog(st) {
+    return st && st.logs.length ? st.logs[st.logs.length - 1] : null;
+  }
+  function oldestText(st, lead) {
+    const o = oldestLog(st);
+    return o ? lead + "Log " + o.logId + " (oldest)" : "";
+  }
+  // The Arm check's short, in words, or "" when there is room: an open log with less erased room than an Arm needs
+  // (free_kib moves in whole steps, so comparing the KiB is exact). Shown on the Bench tab and with the GO view's hard
+  // stops (WEB.md, Pad tab).
+  function roomShort(st) {
+    if (!st || !(st.room & ROOM.open) || st.freeKib >= st.needKib) return "";
+    return "short by " + sizeText((st.needKib - st.freeKib) * 1024) + oldestText(st, ": delete ");
   }
 
   function sizeText(n) {
@@ -271,11 +306,12 @@
     return (n / (1024 * 1024)).toFixed(2) + " MiB";
   }
 
-  /* Clear the tracker's stored log. Confirm is sent only for a closed log this page holds a full,
-   * checked copy of, saved to the phone. Discard drops a log with no copy, after a confirm. Both name
-   * the log id; storage judges them against the log on flash (storage.md, Lifecycle). */
-  function confirmText(logId, bytes) {
-    return "Saved " + bytes + " bytes of log " + (logId >>> 0) + ". Let the tracker reuse its flash?";
+  /* Delete takes the oldest log on the Tracker, named exactly, one per request; storage judges it (storage.md, Copy
+   * and delete). A log that isn't copied asks the person once, and only a yes sends the delete with uncopied_ok. A
+   * copied log asks nothing more. "" when no question is needed. */
+  function deleteText(l) {
+    if (l.copied) return "";
+    return "Log " + (l.logId >>> 0) + " isn't copied. Delete it anyway? This cannot be undone.";
   }
 
   // Forget all but this one asks first. It clears only the Tracker's bonds, never the ground station's.
@@ -292,12 +328,11 @@
     const name = Object.keys(CLOSE_REASON).find(function (k) { return CLOSE_REASON[k] === code; });
     return "closed: " + (name ? name.replace(/_/g, " ") : "reason " + code);
   }
-  // Discard is for a closed flight log only; storage refuses any other (storage.md, Lifecycle).
-  function canDiscard(l) {
-    return !l.open && l.flight;
-  }
-  function discardText(logId) {
-    return "Discard log " + (logId >>> 0) + " WITHOUT a copy? This cannot be undone.";
+  // A log in another or unknown format: listed but not read here (storage.md, The log, Formats).
+  function formatText(l) {
+    if (l.format === "other") return "another format: load firmware that can read it";
+    if (l.format === "unknown") return "unknown format, from before logs carried one: load firmware that can read it";
+    return "";
   }
 
   // The one connection to the Tracker (channels.md, Log download): status notifications, the commands
@@ -368,11 +403,11 @@
     if (h.onProfile) h.onProfile(chr.profile ? bytesOf(await chr.profile.readValue()) : null);
     return this.command(OP.list, 0, 0);
   };
-  // One write on the commands characteristic. Resolves "" when written, else the reason.
-  Tracker.prototype.command = function (op, logId, offset) {
+  // One write on the commands characteristic (flags: a delete's uncopied_ok). Resolves "" when written, else the reason.
+  Tracker.prototype.command = function (op, logId, offset, flags) {
     if (!this.connected()) return Promise.resolve("not connected to the Tracker");
     const ch = this.chr.commands;
-    const bytes = encodeCommand(op, logId, offset);
+    const bytes = encodeCommand(op, logId, offset, flags);
     const done = this.writing.then(function () {
       return ch.writeValueWithResponse ? ch.writeValueWithResponse(bytes) : ch.writeValue(bytes);
     }).then(function () { return ""; }, function (e) { return String(e.message || e); });
@@ -720,7 +755,7 @@
 
   // The Tracker's log download as the page shows it (WEB.md, Bench tab; channels.md, Log download): the
   // status and the list from the Tracker, and the page's copy of each log it has received. The page
-  // decides nothing about the log; storage judges confirm and discard. opts: timeZone, locale (tests).
+  // decides nothing about the log; storage judges mark copied and delete. opts: timeZone, locale (tests).
   function Session(opts) {
     this.timeZone = opts && opts.timeZone;
     this.locale = opts && opts.locale;
@@ -736,8 +771,10 @@
     this.boardSending = false; // the status has reported SENDING since this ask
     this.note = "";
     this.err = "";
-    this.requested = null; // {op, logId}: the confirm or discard sent and not yet answered
+    this.requested = null; // {op, logId}: the mark copied or delete sent and not yet answered
     this.verdicts = {}; // log id -> the words of storage's last verdict on it
+    this.deleting = 0; // the log a delete storage accepted is erasing, until it leaves the list
+    this.uncopied = {}; // log id -> storage said not copied: the next delete asks, whatever the list says
     this.textlog = null; // the Tracker's last text-log read (parseTextlog), or {err}
     this.textDraft = {}; // path index -> what the controls hold before Set; the page's only text-log state
     this.textNote = ""; // the Tracker's answer to the last Set
@@ -754,7 +791,7 @@
       this.textNote = "";
     }
   };
-  // Storage's verdict, notified for each confirm or discard. It answers the request this page sent when its op and
+  // Storage's verdict, notified for each mark copied or delete. It answers the request this page sent when its op and
   // log match; any other (a request from the console, a late one) is not shown. A refusal changes nothing, so this
   // is the only answer the page gets to it.
   Session.prototype.onVerdict = function (v) {
@@ -767,7 +804,8 @@
     this.requested = null;
     this.note = ""; // "sent" is old news: the row has the answer
     this.verdicts[v.logId] = verdictText(v.verdict);
-    if (v.verdict !== VERDICT_DISCARDING) this.discarding = 0;
+    if (v.verdict === LOG_VERDICT.not_copied) this.uncopied[v.logId] = true;
+    if (v.op === VERDICT_OP.delete && v.verdict !== LOG_VERDICT.deleting) this.deleting = 0;
   };
   // The Tracker's text-log read, at connect and after each Set. The controls show it until the user edits them.
   Session.prototype.onTextlog = function (p) {
@@ -824,11 +862,16 @@
     }
     this.err = "";
     this.status = st;
-    // A discard storage accepted ends with the log leaving the list; a refusal changes nothing, so no status follows
+    // A delete storage accepted ends with the log leaving the list; a refusal changes nothing, so no status follows
     // it, and the row shows storage's verdict instead (onVerdict, #1077).
-    if (this.discarding && !st.logs.some(function (l) { return l.logId === this.discarding; }, this)) {
-      this.note = "Log " + this.discarding + " discarded by the Tracker";
-      this.discarding = 0;
+    const gone = this.deleting;
+    if (gone && !st.logs.some(function (l) { return l.logId === gone; })) {
+      this.note = "Log " + gone + " deleted by the Tracker";
+      this.deleting = 0;
+      delete this.copies[gone];
+      delete this.saved[gone];
+      delete this.starts[gone];
+      delete this.verdicts[gone];
     }
     // The copy's progress is shown against the listed size; the last mark, not the size, ends it.
     const self = this;
@@ -873,10 +916,10 @@
     return { op: OP.send, logId: r.logId, offset: r.offset };
   };
   // Send log X from byte N: from the start, or from where the page's copy stopped (resume after a drop).
-  // Returns the command to write, or null.
+  // Returns the command to write, or null. A log in another or unknown format isn't read here.
   Session.prototype.download = function (logId) {
     const l = this.entry(logId);
-    if (!l) return null;
+    if (!l || l.format !== "this") return null;
     let r = this.copies[logId];
     if (!r) r = this.copies[logId] = new Receiver(logId, l.sizeBytes);
     this.note = "";
@@ -904,7 +947,8 @@
     this.err = "write failed: " + err;
   };
   // A data chunk. Returns a command to write when the page must ask again from its last good offset
-  // (a failed CRC or a gap), else null. A chunk that is dropped says why, on the page and on the console.
+  // (a failed CRC or a gap), or, when the chunk ends a full, checked copy of a closed log, the mark copied (storage.md,
+  // Copy and delete); else null. A chunk that is dropped says why, on the page and on the console.
   Session.prototype.onChunk = function (chunk) {
     const r = this.copies[this.asked];
     if (!r) {
@@ -922,6 +966,7 @@
       if (r.done) {
         this.asked = 0;
         this.boardSending = false;
+        return this.markCopied(r.logId);
       }
       return null;
     }
@@ -934,29 +979,43 @@
     const r = this.copies[logId];
     return !!l && !!r && !l.open && r.done && r.whole;
   };
-  // Clear appears only for a checked copy that is saved to the phone.
-  Session.prototype.canClear = function (logId) {
-    const r = this.copies[logId];
-    return this.checked(logId) && this.saved[logId] === r.offset;
+  // Mark copied: sent by the page itself when a download ends in a full, checked copy of a closed log the Tracker
+  // doesn't list as copied, and offered as a button when that one was refused or lost. An open log is never marked.
+  Session.prototype.canMarkCopied = function (logId) {
+    const l = this.entry(logId);
+    const r = this.requested;
+    return this.checked(logId) && !l.copied && !(r && r.logId === logId);
   };
-  Session.prototype.clear = function (logId) {
-    if (!this.canClear(logId)) return null;
-    this.note = "Clear sent for log " + logId + "; the Tracker clears it on the ground, disarmed";
-    this.requested = { op: VERDICT_OP.confirm, logId: logId };
+  Session.prototype.markCopied = function (logId) {
+    if (!this.canMarkCopied(logId)) return null;
+    this.requested = { op: VERDICT_OP.mark_copied, logId: logId };
     delete this.verdicts[logId];
-    return { op: OP.confirm, logId: logId, offset: 0 };
+    return { op: OP.mark_copied, logId: logId, offset: 0 };
   };
-  // Discard without download. The page asks first (discardText); this is the command after a yes.
-  Session.prototype.discard = function (logId) {
-    if (!this.entry(logId)) return null;
-    delete this.copies[logId];
-    delete this.saved[logId];
-    delete this.starts[logId];
-    this.note = "Discard sent for log " + logId;
-    this.discarding = logId;
-    this.requested = { op: VERDICT_OP.discard, logId: logId };
+  // Delete is offered on the oldest log alone, closed and not being downloaded; several old logs go one request after
+  // another, each as the person asks. The Tracker judges each one.
+  Session.prototype.canDelete = function (logId) {
+    const o = oldestLog(this.status);
+    return !!o && o.logId === logId && !o.open && this.asked !== logId && this.deleting !== logId;
+  };
+  // The question before a delete, or "" when it needs none (deleteText): a log storage said isn't copied asks too.
+  Session.prototype.deleteQuestion = function (logId) {
+    const l = this.entry(logId);
+    if (!l) return "";
+    return deleteText({ logId: l.logId, copied: l.copied && !this.uncopied[logId] });
+  };
+  // The delete to send after the question, if any, was answered yes: uncopied_ok when the log isn't copied, since only
+  // a yes gets here.
+  Session.prototype.deleteLog = function (logId) {
+    if (!this.canDelete(logId)) return null;
+    const ok = this.deleteQuestion(logId) !== "";
+    this.note = "Delete sent for log " + logId;
+    this.deleting = logId;
+    this.requested = { op: VERDICT_OP.delete, logId: logId };
     delete this.verdicts[logId];
-    return { op: OP.discard, logId: logId, offset: 0 };
+    const cmd = { op: OP.delete, logId: logId, offset: 0 };
+    if (ok) cmd.flags = COMMAND_FLAG.uncopied_ok;
+    return cmd;
   };
   Session.prototype.markSaved = function (logId) {
     const r = this.copies[logId];
@@ -1071,19 +1130,24 @@
     const bonds = '<h2>Paired phones</h2><div class="btns"><button type="button" class="refuse" data-bond="forget">Forget other phones</button></div>';
     const tail = (this.note ? '<p class="note">' + esc(this.note) + "</p>" : "") + (this.err ? '<p class="note bad">' + esc(this.err) + "</p>" : "") + this.textlogHtml() + bonds;
     if (!st || st.logs.length === 0) return out + '<p class="note">No log on the Tracker.</p>' + tail;
+    const last = st.logs.length - 1;
     out += st.logs.map(function (l, i) {
       const r = self.copies[l.logId];
       const busy = self.asked === l.logId;
+      const foreign = formatText(l);
       const label = !r || !r.offset ? "Download" : r.done ? "Download the rest" : "Resume from byte " + r.offset;
       // A snapshot of an open log that has not grown past it has nothing more to fetch yet.
       const more = !r || !r.done || !l.open || l.sizeBytes > r.offset;
-      let acts = busy ? btn("stop", l.logId, "Stop") : (r && self.checked(l.logId)) || !more ? "" : btn("download", l.logId, label);
+      let acts = busy ? btn("stop", l.logId, "Stop") : foreign || (r && self.checked(l.logId)) || !more ? "" : btn("download", l.logId, label);
       if (r && r.offset) acts += btn("save", l.logId, "Save file") + btn("view", l.logId, "View flight");
-      if (self.canClear(l.logId)) acts += btn("clear", l.logId, "Clear");
-      if (!busy && canDiscard(l)) acts += btn("discard", l.logId, "Discard without download", "refuse");
-      return '<div class="log' + (i === 0 ? " newest" : "") + '"><div class="row"><span class="k">Log ' + l.logId + (i === 0 ? ", newest" : "") +
+      if (self.canMarkCopied(l.logId)) acts += btn("copied", l.logId, "Mark copied");
+      if (self.canDelete(l.logId)) acts += btn("delete", l.logId, "Delete Log " + l.logId + " (oldest)", "refuse");
+      const named = i === 0 ? ", newest" : i === last ? ", oldest" : "";
+      return '<div class="log' + (i === 0 ? " newest" : "") + '"><div class="row"><span class="k">Log ' + l.logId + named +
         '</span><span class="v">' + (l.open ? "open, still being written" : closeText(l.closeReason)) + ", " + sizeText(l.sizeBytes) + "</span></div>" +
-        '<div class="row"><span class="k">Kind</span><span class="v">' + (l.flight ? "flight log" : "pad log") + "</span></div>" +
+        '<div class="row"><span class="k">Flight</span><span class="v">' + (l.flight ? "yes, it holds a launch" : "no launch in it") + "</span></div>" +
+        '<div class="row"><span class="k">Copied</span><span class="v">' + (l.copied ? "yes" : l.open ? "no, still being written" : "no") + "</span></div>" +
+        (foreign ? '<div class="row"><span class="k">Format</span><span class="v v-warn">' + esc(foreign) + "</span></div>" : "") +
         '<div class="row"><span class="k">Start</span><span class="v">' + esc(self.startText(l, nowMs)) + "</span></div>" +
         (r ? '<div class="row"><span class="k">This phone</span><span class="v">' + esc(self.copyText(l.logId)) + "</span></div>" : "") +
         (self.verdicts[l.logId] ? '<div class="row"><span class="k">Answer</span><span class="v">' + esc(self.verdicts[l.logId]) + "</span></div>" : "") +
@@ -1094,7 +1158,8 @@
 
   // The page's wiring: the Bench tab's Tracker card in region el, redrawn on each change. ask(text)
   // is the browser's confirm; onLink(up) tells the control page the Tracker link changed; more.onProfile(bytes)
-  // gets the flight profile's read at each connect (flight_profile.js).
+  // gets the flight profile's read at each connect (flight_profile.js); more.onRoom(text) gets the Arm check's short
+  // in words ("" with room, null with no Tracker), for the GO view's hard stops (WEB.md, Pad tab).
   function bind(el, onLink, more) {
     const session = new Session();
     let shown = "";
@@ -1102,9 +1167,12 @@
       const h = session.html(Date.now());
       if (h !== shown) PagePatch.patch(el, shown = h); // in place: a field keeps its focus and text (#1198)
     };
+    const room = function () {
+      if (more && more.onRoom) more.onRoom(session.up && session.status ? roomShort(session.status) : null);
+    };
     const askAgain = function (cmd) {
       if (!cmd) return;
-      tracker.command(cmd.op, cmd.logId, cmd.offset).then(function (err) {
+      tracker.command(cmd.op, cmd.logId, cmd.offset, cmd.flags).then(function (err) {
         if (err) session.commandFailed(cmd, err);
         draw();
       });
@@ -1112,20 +1180,21 @@
     const tracker = new Tracker({
       onStatus: function (st) {
         askAgain(session.onStatus(st));
+        room();
         draw();
       },
       onChunk: function (c) {
         askAgain(session.onChunk(c));
         draw();
       },
-      onState: function (up, text) { session.setLink(up, text); if (onLink) onLink(up); draw(); },
+      onState: function (up, text) { session.setLink(up, text); room(); if (onLink) onLink(up); draw(); },
       onTextlog: function (p) { session.onTextlog(p); draw(); },
       onVerdict: function (v) { session.onVerdict(v); draw(); },
       onProfile: more && more.onProfile,
     });
     const run = function (cmd) {
       if (!cmd) return;
-      tracker.command(cmd.op, cmd.logId, cmd.offset).then(function (err) {
+      tracker.command(cmd.op, cmd.logId, cmd.offset, cmd.flags).then(function (err) {
         if (err) session.commandFailed(cmd, err);
         draw();
       });
@@ -1165,9 +1234,10 @@
         else tracker.connectCable(navigator.serial).catch(function (e) { session.setLink(false, String(e.message || e)); draw(); });
       } else if (act === "download") run(session.download(id));
       else if (act === "stop") run(session.stop());
-      else if (act === "clear") run(session.clear(id));
-      else if (act === "discard") {
-        if (window.confirm(discardText(id))) run(session.discard(id));
+      else if (act === "copied") run(session.markCopied(id));
+      else if (act === "delete") {
+        const question = session.deleteQuestion(id);
+        if (!question || window.confirm(question)) run(session.deleteLog(id));
       } else if (act === "save" || act === "view") {
         const r = session.copies[id];
         if (!r) return;
@@ -1212,6 +1282,7 @@
     Session: Session,
     statusReasons: statusReasons,
     roomLines: roomLines,
+    roomShort: roomShort,
     PAYLOAD_MAX: PAYLOAD_MAX,
     MTU_PREFERRED: MTU_PREFERRED,
     VERSION: VERSION,
@@ -1222,12 +1293,11 @@
     Receiver: Receiver,
     startInLog: startInLog,
     fileName: fileName,
-    confirmText: confirmText,
-    discardText: discardText,
+    deleteText: deleteText,
+    formatText: formatText,
     parseVerdict: parseVerdict,
     verdictText: verdictText,
     closeText: closeText,
-    canDiscard: canDiscard,
     forgetOthersText: forgetOthersText,
     bind: bind,
   };
