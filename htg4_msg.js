@@ -34,7 +34,7 @@ const TABLE = {
   "ble_log_verdict": 2,
   "ble_state": 3,
   "boot_history": 1,
-  "boot_report": 2,
+  "boot_report": 3,
   "boot_restore": 1,
   "clock_offset": 1,
   "fire_request": 1,
@@ -142,7 +142,7 @@ const TABLE = {
    }
   },
   "event_code": {
-   "doc": "A flight event, declared here because flight writes the events. The first codes are flight's detector events, Burnout (motor burnout seen) among them; the LoRa packet's event block references it (tracker/lora.md, The packet). New ones, such as the Guide's drogue and main, are added without a packet version bump.",
+   "doc": "A flight event, declared here because flight writes the events. The first codes are flight's detector events, Burnout (motor burnout seen) among them; the LoRa packet's event block references it (docs/design/board/tracker/lora.md, The packet). New ones, such as the Guide's drogue and main, are added without a packet version bump.",
    "type": "u8",
    "values": {
     "apogee": 2,
@@ -502,7 +502,7 @@ const TABLE = {
      "enum": "cmd_retry_rule"
     }
    },
-   "doc": "The command byte, and the one list of which path takes each command and its code and retry rules (tracker/lora.md, Commands; #866). The Tracker's lora gate, the ground station's relay and the page read these rows through the generated code; a new command or a path change is one row here. on_lora: signed, sent by the ground station over LoRa; lora publishes it. on_ble and on_usb: unsigned, over the Tracker's bonded Bluetooth or USB, no counter; ble or usb hands it to flight (#829). A command on no path, or an unknown value, is taken by no path.",
+   "doc": "The command byte, and the one list of which path takes each command and its code and retry rules (docs/design/board/tracker/lora.md, Commands; #866). The Tracker's lora gate, the ground station's relay and the page read these rows through the generated code; a new command or a path change is one row here. on_lora: signed, sent by the ground station over LoRa; lora publishes it. on_ble and on_usb: unsigned, over the Tracker's bonded Bluetooth or USB, no counter; ble or usb hands it to flight (#829). A command on no path, or an unknown value, is taken by no path.",
    "table": {
     "ack_warning": {
      "code": "any",
@@ -1339,7 +1339,8 @@ const TABLE = {
       "miss_valid": 3,
       "panic_pending": 2,
       "panic_valid": 1,
-      "planned_wake": 5
+      "planned_wake": 5,
+      "power_up": 7
      },
      "count": 1,
      "name": "flags",
@@ -1452,9 +1453,22 @@ const TABLE = {
     },
     {
      "count": 1,
-     "name": "pad2",
+     "enum": {
+      "none": 1,
+      "not_read": 0,
+      "other_build": 3,
+      "this_build": 2
+     },
+     "name": "build_marker",
      "offset": 52,
-     "type": "u32",
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 3,
+     "name": "pad2",
+     "offset": 53,
+     "type": "u8",
      "unit": "1"
     }
    ],
@@ -1462,7 +1476,7 @@ const TABLE = {
    "kind": "bus",
    "name": "boot_report",
    "size": 56,
-   "version": 2
+   "version": 3
   },
   {
    "fields": [
