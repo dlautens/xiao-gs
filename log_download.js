@@ -17,14 +17,13 @@
   const UNLOCK_VALUE = 0x01; // the unlock write: this one byte (channels.md, Unlock)
   const PROFILE = "8aa1c006-c0de-4b1e-9a11-58414f2d4753"; // the flight profile (trk_ble_profile*.yaml, #778)
   const TEXTLOG = "8aa1c007-c0de-4b1e-9a11-58414f2d4753"; // text-log settings (trk_ble_textlog*.yaml, #830)
-  const TEXTLOG_BYTES = 48;
+  const TEXTLOG_BYTES = 28;
   const VERDICT = "8aa1c008-c0de-4b1e-9a11-58414f2d4753"; // storage's verdict on a mark copied or delete (trk_ble_verdict.yaml, #1077)
   const VERDICT_BYTES = 16;
   const JUDGED_POLL_MS = 200;
   const JUDGED_POLLS = 10;
-  // The text logger's four paths, in its order (proto/trk_ble_textlog_write.yaml). Its radio path is the Bluetooth
-  // link here: there is no other wireless option on the page.
-  const TEXTLOG_PATHS = ["Bench (USB)", "Bluetooth", "LoRa", "Flight log"];
+  // The text logger's two paths, in its order (proto/trk_ble_textlog_write.yaml).
+  const TEXTLOG_PATHS = ["Bench (USB)", "Flight log"];
   const TEXTLOG_LEVELS = ["error", "warn", "info", "debug"];
   const TEXTLOG_RESULT = ["none", "applied", "locked", "bad_write"]; // textlog_write_result
   const VERSION = 5; // the status characteristic's (proto/trk_ble_status.yaml): copied, the log's format and the Arm check's room (#1227)
@@ -696,14 +695,14 @@
   const GPS_LEAP_S = 18;
   const US_PER_MS = 1000n;
   const PER_BILLION = 1000000000n;
-  const BOOT_STEP_US = 1000000n; // a restart sets record time back by more than this (flight_log.js)
+  const MARKER_REBOOT = 3; // proto/log_record.yaml, marker kind reboot
   const TIME_MODEL_VALID = 1; // proto/topics/time_model.yaml, flags bit 0
 
   // A log's GPS start from the page's copy of it, for a log the Tracker lists without one because it
   // resumed after a reboot (#592; DESIGN.md, Time: conversion to GPS time happens
   // when the log is read). The flight header's board time, converted with the newest valid time model
-  // the opening boot recorded, as storage converts it (timemodel::gps_time). The opening boot ends where
-  // record time steps back. null when the copy holds no header yet, or that boot recorded no valid
+  // the opening boot recorded, as storage converts it (timemodel::gps_time). The opening boot ends at the
+  // first reboot mark. null when the copy holds no header yet, or that boot recorded no valid
   // model. M: the generated codec (proto/gen/htg4_msg.js), the browser's HTG4Msg by default.
   function startInLog(bytes, M) {
     if (!bytes || bytes.length === 0) return null;
@@ -711,15 +710,13 @@
   }
   function startOf(records) {
     let start = null;
-    let prev = null;
     let model = null;
     for (const r of records) {
       if (start === null) {
-        if (r.name === "flight_header") start = prev = r.t_us;
+        if (r.name === "flight_header") start = r.t_us;
         continue;
       }
-      if (r.t_us < prev - BOOT_STEP_US) break;
-      prev = r.t_us;
+      if (r.name === "marker" && r.values && r.values.kind === MARKER_REBOOT) break;
       if (r.name === "time_model" && r.values && (r.values.flags & TIME_MODEL_VALID) !== 0) model = r.values;
     }
     if (start === null || model === null) return null;

@@ -1003,10 +1003,13 @@
     }
     return "every " + KEEPALIVE_MS / 1000 + " s while this page is open, " + last;
   };
+  // The GPS row. With fix_stale, fix_type is the last fix's and num_sv is 0 (proto/lora_packet.yaml), so the row
+  // says there is no current fix and names the last one's kind.
   Viewer.prototype.gpsText = function () {
     const p = this.pkt;
     const fix = this.Msg.enumName(this.field("fix_type"), p.fix_type);
     const kind = fix === "fix_3d" ? "3D fix" : fix === "fix_2d" ? "2D fix" : "no fix";
+    if (this.bits("flags").fix_stale) return "no current fix, last was a " + kind;
     return kind + ", " + p.num_sv + " satellites";
   };
   // Values the packet sends when the health board has not published (proto/lora_packet.yaml): shown as no data.

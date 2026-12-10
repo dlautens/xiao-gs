@@ -30,54 +30,68 @@
     const en = function (lay, name, v) { return M.enumName(field(lay, name), v); };
     const bit = function (lay, name, v, b) { return ((v >> field(lay, name).bits[b]) & 1) === 1; };
 
-    // Pass 1: a restart sets the board clock back to zero, so split the log into boots where the
-    // record time steps backwards. GPS time at board time zero is one number per boot, which lines the
-    // boots up on one clock. It comes from the recorded time model, or from the fixes' time of week.
-    let boot = 0, prev = null;
-    const bootOf = new Array(recs.length), itowMinusBoard = [[]], modelAtZero = [null], bootEnd = [0];
-    const TM = bus("time_model"), GPS = bus("gps_pvt");
+    // Pass 1: one board clock through the whole log (DESIGN.md, Time). It continues across restarts,
+    // and after a power loss it resumes as a lower bound, so a restart's records take the time model
+    // fitted after it. A record belongs to the restart whose reboot mark it follows in the log, since
+    // its stamp can fall before the mark's (the GPS task back-dates a boot's UART backlog). Its clock
+    // time is its board time through that restart's model: the newest fit at or before it, else the
+    // restart's first. A restart with no model uses its fixes' time of week, in its own GPS week when it
+    // recorded one, else the nearest restart with a model. Records keep their own stamps and an event
+    // window's held samples land after newer records, so pass 2 reads them in clock-time order.
+    const TM = bus("time_model"), GPS = bus("gps_pvt"), MARK = logType("marker");
+    const restartOf = new Array(recs.length), reboots = [], fits = [[]], fixes = [[]], weeks = [null];
+    let week = null, leap = 18;
     recs.forEach(function (r, i) {
-      const s = Number(r.t_us) / 1e6;
-      if (prev !== null && s < prev - 1) { boot++; itowMinusBoard.push([]); modelAtZero.push(null); bootEnd.push(0); }
-      prev = s; bootOf[i] = boot;
-      bootEnd[boot] = Math.max(bootEnd[boot], s);
-      if (!r.values) return;
-      if (r.name === "gps_pvt" && en(GPS, "fix_type", r.values.fix_type) !== "none") itowMinusBoard[boot].push(r.values.itow_ms / 1000 - s);
-      if (r.name === "time_model" && bit(TM, "flags", r.values.flags, "valid")) modelAtZero[boot] = Number(r.values.gps_offset_us) / 1e6;
-    });
-    const inWeek = modelAtZero.map(function (m, b) { return m !== null ? m % WEEK_S : median(itowMinusBoard[b]); });
-    const shift = [0];
-    for (let b = 1; b <= boot; b++) {
-      let known = -1;
-      for (let j = b - 1; j >= 0 && known < 0; j--) if (!isNaN(inWeek[j])) known = j;
-      if (known >= 0 && !isNaN(inWeek[b])) {
-        let d = inWeek[b] - inWeek[known];
-        if (d < -WEEK_S / 2) d += WEEK_S;
-        shift[b] = shift[known] + d;
-      } else {
-        shift[b] = shift[b - 1] + bootEnd[b - 1];          // no GPS to measure the gap: join end to start
+      const s = Number(r.t_us) / 1e6, v = r.values;
+      if (v && r.name === "marker" && en(MARK, "kind", v.kind) === "reboot") { reboots.push(s); fits.push([]); fixes.push([]); weeks.push(null); }
+      const k = restartOf[i] = reboots.length;
+      if (!v) return;
+      if (r.name === "gps_week" && v.rx_valid) { week = weeks[k] = v.week; leap = v.leap_s; }
+      if (r.name === "gps_pvt" && en(GPS, "fix_type", v.fix_type) !== "none") fixes[k].push(v.itow_ms / 1000 - s);
+      if (r.name === "time_model" && bit(TM, "flags", v.flags, "valid")) {
+        fits[k].push({ s: s, off: Number(v.gps_offset_us) / 1e6, rate: Number(v.rate_ppb) / 1e9 });
       }
-    }
-    const at = function (i) { return Number(recs[i].t_us) / 1e6 + shift[bootOf[i]]; };
+    });
+    fits.forEach(function (list, k) {
+      if (!list.length && fixes[k].length) list.push({ s: -Infinity, off: (weeks[k] !== null ? weeks[k] : week || 0) * WEEK_S + median(fixes[k]), rate: 0, fromFixes: true });
+    });
+    // A board time's clock time in restart k; a time with no record of its own (an event's tag) is in the
+    // restart whose reboot mark it follows in time.
+    const gpsOf = function (s, k) {
+      if (k === undefined) for (k = 0; k < reboots.length && reboots[k] <= s;) k++;
+      for (let d = 0; d < fits.length; d++) {
+        const list = [fits[k - d], fits[k + d]].find(function (l) { return l && l.length; });
+        if (!list) continue;
+        let f = list[0];
+        list.forEach(function (x) { if (x.s <= s) f = x; });
+        return s + f.off + s * f.rate;
+      }
+      return s;
+    };
+    let zero = 0;
+    const timeOf = function (boardUs, k) { return gpsOf(Number(boardUs) / 1e6, k) - zero; };
+    const tOf = recs.map(function (r, i) { return timeOf(r.t_us, restartOf[i]); });
+    const order = recs.map(function (r, i) { return i; }).sort(function (a, b) { return tOf[a] - tOf[b]; });
+    if (recs.length) zero = tOf[order[0]] - Number(recs[order[0]].t_us) / 1e6;   // log time starts near board time
 
-    // Pass 2: sort each record into the flight's series, on log time (seconds since the first boot).
+    // Pass 2: sort each record into the flight's series, in clock-time order, on log time (clock time
+    // less the first record's clock time, plus its board time).
     const nav = { t: [], alt: [], vs: [], poor: [] }, navBias = [], pads = [], baro = { t: [], alt: [] };
     const gps = { t: [], lat: [], lon: [], h: [], sv: [], hdop: [] }, noFix = [];
     const states = [], events = [], marks = [], text = [], byNumber = {}, cmdList = [], counts = {};
     let meta = { demo: false, sim: false, name: "", logId: null, board: "", firmware: "", launchUtcMs: null,
-      bytes: bytes.length, skippedBytes: log.skipped, restarts: boot, navFromBaro: false, noLaunch: false,
+      bytes: bytes.length, skippedBytes: log.skipped, restarts: reboots.length, navFromBaro: false, noLaunch: false,
       navFrame: null };
-    let week = null, leap = 18, oldMarks = [], oldStates = [], tFirst = null, tLast = null;
+    let oldMarks = [], oldStates = [], tFirst = null, tLast = null;
     const L = { nav: bus("trk_nav"), baro: bus("trk_baro"), gps: bus("gps_pvt"), st: bus("reported_state"), ev: bus("trk_event"),
       cmd: bus("valid_command"), out: bus("trk_command_outcome"), mark: logType("marker"), dec: bus("trk_decision") };
     const uplinkCmd = M.fieldOf("lora_uplink", "cmd"), cmdResult = M.fieldOf("lora_packet", "cmd_result");
 
-    recs.forEach(function (r, i) {
-      const key = r.name || "type 0x" + r.type.toString(16);
+    order.forEach(function (i) {
+      const r = recs[i], key = r.name || "type 0x" + r.type.toString(16);
       counts[key] = counts[key] || { name: key, count: 0, bytes: 0 };
       counts[key].count++; counts[key].bytes += T.log.head.size + r.payload.length + 4;
-      const t = at(i), v = r.values;
-      if (i > 0 && bootOf[i] !== bootOf[i - 1]) marks.push({ t: t, kind: "reboot" });
+      const t = tOf[i] - zero, v = r.values;
       if (tFirst === null) tFirst = t;
       tLast = t;
       if (!v) return;
@@ -87,7 +101,6 @@
           if (!marks.some(function (m) { return m.kind === "open"; })) marks.push({ t: t, kind: "open" });
           break;
         case "log_name": meta.name = ascii(v.name.slice(0, v.name_len)); break;
-        case "gps_week": if (v.rx_valid) { week = v.week; leap = v.leap_s; } break;
         case "trk_nav": {
           if (!bit(L.nav, "valid", v.valid, "alt")) break;
           nav.t.push(t); nav.alt.push(v.alt_msl_m);
@@ -121,7 +134,7 @@
         case "trk_event": {
           const kind = en(L.ev, "event", v.event);
           if (!kind || kind === "none") break;
-          const e = { t: Number(v.event_t_us) / 1e6 + shift[bootOf[i]], kind: kind };
+          const e = { t: timeOf(v.event_t_us), kind: kind };
           if (kind === "apogee") e.alt = v.peak_alt_m;
           if (!events.some(function (x) { return x.kind === kind; })) events.push(e);
           break;
@@ -155,7 +168,7 @@
       if (m.kind === "launch" || m.kind === "apogee" || m.kind === "landing") {
         if (!events.some(function (e) { return e.kind === m.kind; })) events.push({ t: m.t, kind: m.kind });
       } else if (m.kind === "reboot") {
-        if (!marks.some(function (x) { return x.kind === "reboot" && Math.abs(x.t - m.t) < 5; })) marks.push(m);
+        marks.push(m);
       } else if (m.kind === "close" || m.kind === "unlock") {
         marks.push({ t: m.t, kind: "close", reason: m.reason || "" });
       }
@@ -229,11 +242,11 @@
       if (gps.t[k] - gps.t[k - 1] > 1.5 && flying(gps.t[k - 1]) && flying(gps.t[k])) gpsLost.push({ t0: gps.t[k - 1], t1: gps.t[k] });
     }
 
-    // Launch as a clock time: GPS time at a boot's board time zero, from the time model, or from the
-    // GPS week and the fixes' time of week. Log time is that boot's board time plus its shift.
-    for (let b = 0; b <= boot && meta.launchUtcMs === null; b++) {
-      const zero = modelAtZero[b] !== null ? modelAtZero[b] : week !== null && !isNaN(inWeek[b]) ? week * WEEK_S + inWeek[b] : null;
-      if (zero !== null) meta.launchUtcMs = GPS_EPOCH_MS + (zero - shift[b] + t0 - leap) * 1000;
+    // Launch as a clock time: log time plus the GPS time of log time zero, once some restart has a fit and
+    // a fit from fixes alone has its GPS week.
+    const fitted = fits.some(function (l) { return l.length; });
+    if (fitted && (week !== null || !fits.some(function (l) { return l.length && l[0].fromFixes; }))) {
+      meta.launchUtcMs = GPS_EPOCH_MS + (t0 + zero - leap) * 1000;
     }
     if (!meta.name) meta.name = meta.logId === null ? "log" : "log " + meta.logId;
 

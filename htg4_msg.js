@@ -33,7 +33,6 @@ const TABLE = {
   "ble_log_request": 3,
   "ble_log_verdict": 2,
   "ble_state": 3,
-  "boot_history": 1,
   "boot_report": 3,
   "boot_restore": 1,
   "clock_offset": 1,
@@ -1248,74 +1247,6 @@ const TABLE = {
    "name": "ble_state",
    "size": 12,
    "version": 3
-  },
-  {
-   "fields": [
-    {
-     "count": 1,
-     "name": "count",
-     "offset": 0,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "bits": {
-      "capped": 0
-     },
-     "count": 1,
-     "name": "flags",
-     "offset": 1,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 1,
-     "name": "pad0",
-     "offset": 2,
-     "type": "u16",
-     "unit": "1"
-    },
-    {
-     "count": 8,
-     "name": "reset_reason",
-     "offset": 4,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 8,
-     "name": "note_flags",
-     "offset": 12,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 8,
-     "name": "pad_resets",
-     "offset": 20,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 8,
-     "name": "flight_resets",
-     "offset": 28,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 8,
-     "name": "miss_phase",
-     "offset": 36,
-     "type": "u8",
-     "unit": "1"
-    }
-   ],
-   "id": 1087,
-   "kind": "bus",
-   "name": "boot_history",
-   "size": 44,
-   "version": 1
   },
   {
    "fields": [
@@ -5929,7 +5860,6 @@ const TABLE = {
   "ble_log_request": 1068,
   "ble_log_verdict": 1090,
   "ble_state": 1066,
-  "boot_history": 1087,
   "boot_report": 1084,
   "boot_restore": 1074,
   "clock_offset": 519,
@@ -7560,9 +7490,7 @@ const TABLE = {
      "count": 1,
      "enum": {
       "bench": 0,
-      "flight": 3,
-      "lora": 2,
-      "wifi_ble": 1
+      "flight": 1
      },
      "name": "path",
      "offset": 2,
@@ -7679,7 +7607,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "count": 4,
+     "count": 2,
      "enum": {
       "debug": 3,
       "error": 0,
@@ -7692,23 +7620,23 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "count": 4,
+     "count": 2,
      "name": "enabled",
-     "offset": 12,
+     "offset": 10,
      "type": "u8",
      "unit": "1"
     },
     {
-     "count": 4,
+     "count": 2,
      "name": "budget_rate",
-     "offset": 16,
+     "offset": 12,
      "type": "u32",
      "unit": "1"
     },
     {
-     "count": 4,
+     "count": 2,
      "name": "budget_burst",
-     "offset": 32,
+     "offset": 20,
      "type": "u32",
      "unit": "1"
     }
@@ -7716,7 +7644,7 @@ const TABLE = {
    "id": 1307,
    "kind": "wire",
    "name": "trk_ble_textlog",
-   "size": 48,
+   "size": 28,
    "version": 1
   },
   {
