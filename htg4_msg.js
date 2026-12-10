@@ -98,7 +98,7 @@ const TABLE = {
   "trk_nav": 4,
   "trk_power": 2,
   "trk_profile_write": 2,
-  "trk_restart": 6,
+  "trk_restart": 7,
   "trk_unlock_answer": 1,
   "trk_unlock_request": 2,
   "usb_log_request": 2,
@@ -238,10 +238,20 @@ const TABLE = {
      "level": "ok",
      "no_guide": "show"
     },
-    "flight_fault_armed_guide_restarted": {
-     "guide": "ack",
-     "level": "faulted",
-     "no_guide": "ack"
+    "fake_accel": {
+     "guide": "show",
+     "level": "ok",
+     "no_guide": "show"
+    },
+    "fake_not_reported": {
+     "guide": "show",
+     "level": "not_reported",
+     "no_guide": "show"
+    },
+    "fake_power": {
+     "guide": "show",
+     "level": "ok",
+     "no_guide": "show"
     },
     "flight_fault_armed_link_lost": {
      "guide": "ack",
@@ -398,7 +408,9 @@ const TABLE = {
     "ble_connected": 147,
     "ble_not_reported": 144,
     "ble_off": 145,
-    "flight_fault_armed_guide_restarted": 138,
+    "fake_accel": 177,
+    "fake_not_reported": 176,
+    "fake_power": 178,
     "flight_fault_armed_link_lost": 136,
     "flight_fault_armed_xiao_restarted": 137,
     "flight_not_reported": 128,
@@ -446,6 +458,7 @@ const TABLE = {
     "accel": 10,
     "baro": 2,
     "ble": 9,
+    "fake": 11,
     "flight": 8,
     "gps": 1,
     "link": 7,
@@ -3080,8 +3093,7 @@ const TABLE = {
     },
     {
      "bits": {
-      "have": 0,
-      "stale": 1
+      "have": 0
      },
      "count": 1,
      "name": "flags",
@@ -3970,7 +3982,6 @@ const TABLE = {
       "pad_follows_datum": 6,
       "ready_to_arm": 3,
       "retrieval_latch": 2,
-      "settling": 1,
       "warm_restart": 4
      },
      "count": 1,
@@ -4226,10 +4237,10 @@ const TABLE = {
     },
     {
      "count": 1,
-     "name": "fit_age_ms",
+     "name": "fit_t_us",
      "offset": 16,
-     "type": "u32",
-     "unit": "ms"
+     "type": "i64",
+     "unit": "us"
     },
     {
      "bits": {
@@ -4237,14 +4248,14 @@ const TABLE = {
      },
      "count": 1,
      "name": "flags",
-     "offset": 20,
+     "offset": 24,
      "type": "u8",
      "unit": "1"
     },
     {
-     "count": 3,
+     "count": 7,
      "name": "pad0",
-     "offset": 21,
+     "offset": 25,
      "type": "u8",
      "unit": "1"
     }
@@ -4252,7 +4263,7 @@ const TABLE = {
    "id": 1049,
    "kind": "bus",
    "name": "time_model",
-   "size": 24,
+   "size": 32,
    "version": 1
   },
   {
@@ -5018,36 +5029,92 @@ const TABLE = {
     },
     {
      "count": 1,
-     "name": "profile_active",
+     "name": "last_code",
      "offset": 22,
-     "type": "u8",
+     "type": "u16",
      "unit": "1"
     },
     {
      "count": 1,
-     "name": "profile_stored",
-     "offset": 23,
-     "type": "u8",
-     "unit": "1"
+     "name": "launch_t_us",
+     "offset": 24,
+     "type": "i64",
+     "unit": "us"
+    },
+    {
+     "count": 1,
+     "name": "event_t_us",
+     "offset": 32,
+     "type": "i64",
+     "unit": "us"
     },
     {
      "count": 1,
      "name": "pad_alt_m",
-     "offset": 24,
+     "offset": 40,
      "type": "f32",
      "unit": "m"
     },
     {
      "count": 1,
      "name": "pad_bias_m",
-     "offset": 28,
+     "offset": 44,
      "type": "f32",
      "unit": "m"
     },
     {
      "count": 1,
-     "name": "pad1",
-     "offset": 32,
+     "name": "event_seq",
+     "offset": 48,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "peak_alt_m",
+     "offset": 52,
+     "type": "f32",
+     "unit": "m"
+    },
+    {
+     "count": 1,
+     "name": "event_alt_agl_m",
+     "offset": 56,
+     "type": "f32",
+     "unit": "m"
+    },
+    {
+     "count": 1,
+     "name": "event_vz_up_mps",
+     "offset": 60,
+     "type": "f32",
+     "unit": "m/s"
+    },
+    {
+     "count": 1,
+     "name": "profile_active",
+     "offset": 64,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "profile_stored",
+     "offset": 65,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "last_cmd",
+     "offset": 66,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "last_result",
+     "offset": 67,
      "type": "u8",
      "unit": "1"
     },
@@ -5062,83 +5129,27 @@ const TABLE = {
      },
      "count": 1,
      "name": "flags",
-     "offset": 33,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 1,
-     "name": "last_code",
-     "offset": 34,
-     "type": "u16",
-     "unit": "1"
-    },
-    {
-     "count": 1,
-     "name": "event_seq",
-     "offset": 36,
-     "type": "u32",
-     "unit": "1"
-    },
-    {
-     "count": 1,
-     "name": "launch_t_us",
-     "offset": 40,
-     "type": "i64",
-     "unit": "us"
-    },
-    {
-     "count": 1,
-     "name": "event_t_us",
-     "offset": 48,
-     "type": "i64",
-     "unit": "us"
-    },
-    {
-     "count": 1,
-     "name": "peak_alt_m",
-     "offset": 56,
-     "type": "f32",
-     "unit": "m"
-    },
-    {
-     "count": 1,
-     "name": "event_alt_agl_m",
-     "offset": 60,
-     "type": "f32",
-     "unit": "m"
-    },
-    {
-     "count": 1,
-     "name": "event_vz_up_mps",
-     "offset": 64,
-     "type": "f32",
-     "unit": "m/s"
-    },
-    {
-     "count": 1,
-     "name": "event",
      "offset": 68,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
-     "name": "landing",
+     "name": "event",
      "offset": 69,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
-     "name": "last_cmd",
+     "name": "landing",
      "offset": 70,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
-     "name": "last_result",
+     "name": "pad1",
      "offset": 71,
      "type": "u8",
      "unit": "1"
@@ -5148,7 +5159,7 @@ const TABLE = {
    "kind": "bus",
    "name": "trk_restart",
    "size": 72,
-   "version": 6
+   "version": 7
   },
   {
    "fields": [

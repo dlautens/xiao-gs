@@ -702,7 +702,7 @@
   // A log's GPS start from the page's copy of it, for a log the Tracker lists without one because it
   // resumed after a reboot (#592; DESIGN.md, Time: conversion to GPS time happens
   // when the log is read). The flight header's board time, converted with the newest valid time model
-  // the opening boot recorded, as storage converts it (timemodel::gps_us). The opening boot ends where
+  // the opening boot recorded, as storage converts it (timemodel::gps_time). The opening boot ends where
   // record time steps back. null when the copy holds no header yet, or that boot recorded no valid
   // model. M: the generated codec (proto/gen/htg4_msg.js), the browser's HTG4Msg by default.
   function startInLog(bytes, M) {

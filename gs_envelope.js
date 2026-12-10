@@ -363,23 +363,24 @@
     flight_not_reported: "Flight not reported",
     flight_fault_armed_link_lost: "Fault while armed: link lost 60 s",
     flight_fault_armed_xiao_restarted: "Fault while armed: XIAO restarted",
-    flight_fault_armed_guide_restarted: "Fault while armed: Guide restarted",
     ble_not_reported: "Bluetooth not reported",
     ble_off: "Bluetooth off",
     ble_advertising: "Bluetooth advertising",
     ble_connected: "Bluetooth connected",
+    fake_not_reported: "Faked parts not reported",
+    fake_accel: "Accel faked",
+    fake_power: "Battery and expander faked",
   };
   // Flight's own items before launch, one per reason, each with its own ack. The page shows the reason text.
-  // A restart while armed is a notice (pyro_restart.hpp kRestartWhileArmedNotice). Link lost keeps its warning.
+  // A restart while armed is a notice. Link lost keeps its warning.
   const RESTART_NOTICE = "RESTARTED WHILE ARMED";
   const LINK_LOST_BANNER = "LINK LOST WHILE ARMED";
   const FAULT_REASON = {
     flight_fault_armed_link_lost: "Link lost 60 s",
     flight_fault_armed_xiao_restarted: "XIAO restarted",
-    flight_fault_armed_guide_restarted: "Guide restarted",
   };
   function isRestartItem(key) {
-    return key === "flight_fault_armed_xiao_restarted" || key === "flight_fault_armed_guide_restarted";
+    return key === "flight_fault_armed_xiao_restarted";
   }
   // The battery's own items: the voltage row says which one is active.
   const PACK = { pack_below_warning: { text: "below warning level", icon: "warn" }, pack_low: { text: "too low", icon: "stop" } };

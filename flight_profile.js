@@ -10,9 +10,10 @@
   const READ_BYTES = 140;
   const NAME_BYTES = 30; // proto/trk_profile.yaml name: UTF-8, 0-padded
   // The expected flight time and the Boost time within it, as flight checks them (profile.hpp, check_layout;
-  // flight.md, The flight profile; #1228). The default Boost time is the firmware's (kDefaultBoostS).
-  const EXPECTED_MIN_S = 60;
-  const EXPECTED_MAX_S = 7200;
+  // flight.md, The flight profile; #1228): more than 0, and what the record's 16 bits hold. The default Boost time is
+  // the firmware's (kDefaultBoostS).
+  const EXPECTED_MIN_S = 1;
+  const EXPECTED_MAX_S = 0xffff;
   const BOOST_MIN_S = 1;
   const DEFAULT_BOOST_S = 30;
   const PRESETS_MAX = 4; // proto/trk_profile.yaml: up to four retrieval presets
@@ -153,7 +154,7 @@
   // starting preset and whether its build has the Guide.
   function checkRecord(rec, M) {
     if (!Number.isInteger(rec.seconds) || rec.seconds < EXPECTED_MIN_S || rec.seconds > EXPECTED_MAX_S) {
-      return "Expected flight time: " + EXPECTED_MIN_S / 60 + " to " + EXPECTED_MAX_S / 60 + " minutes, in whole seconds.";
+      return "Expected flight time: more than 0, in whole seconds, at most " + Math.floor(EXPECTED_MAX_S / 60) + " minutes.";
     }
     if (!Number.isInteger(rec.boostS) || rec.boostS < BOOST_MIN_S || rec.boostS > rec.seconds) {
       return "Boost time: whole seconds, from " + BOOST_MIN_S + " up to the expected flight time.";
@@ -409,13 +410,13 @@
       return '<div class="fppreset"><label>Preset ' + (i + 1) + ' name <input type="text" data-fp="p.' + i + '.label" value="' + esc(x.label) + '"></label>' +
         num(i, "window", "Landing window, minutes", x.window) + num(i, "first", "First wake after, minutes", x.first) +
         num(i, "fast", "Keep the first wake for, hours", x.fast) +
-        '<label>Then each wait grows <select data-fp="p.' + i + '.growth">' + opts([["1", "×1"], ["2", "×2"], ["3", "×3"], ["4", "×4"]], x.growth) + "</select></label>" +
+        '<label>Then each wait grows, times <input type="number" min="1" step="1" inputmode="numeric" data-fp="p.' + i + '.growth" value="' + esc(x.growth) + '"></label>' +
         num(i, "cap", "Longest wait, minutes", x.cap) +
         (rows.length > 1 && link.safe ? '<div class="btns"><button type="button" data-fp="del-preset" data-key="' + i + '">Remove preset ' + (i + 1) + "</button></div>" : "") + "</div>";
     }).join("");
     out += "<h2>Build a profile</h2>" + '<div class="card fp">' +
       '<label>Name or note <input type="text" maxlength="' + NAME_BYTES + '" data-fp="name" value="' + esc(v.name) + '"></label>' +
-      '<label>Expected flight, minutes <input type="number" min="' + EXPECTED_MIN_S / 60 + '" max="' + EXPECTED_MAX_S / 60 +
+      '<label>Expected flight, minutes <input type="number" min="0" max="' + Math.floor(EXPECTED_MAX_S / 60) +
       '" step="any" inputmode="decimal" data-fp="minutes" value="' + esc(v.minutes) + '"></label>' +
       '<label>Boost time, seconds <input type="number" min="' + BOOST_MIN_S + '" step="1" inputmode="numeric" data-fp="boost" value="' + esc(v.boost) + '"></label>' +
       '<label>Guide <select data-fp="guide">' + guideOpts + "</select></label>" +
