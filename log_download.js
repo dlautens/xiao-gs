@@ -1,7 +1,8 @@
 /* The Tracker side of the phone page (docs/design/web/WEB.md; tracker/channels.md, Log download; #265): one
  * Bluetooth link to the Tracker (Tracker) for the log download and the rocket-found unlock, and the
  * download as the page shows it (Session). Separate from the ground station link in gs_envelope.js.
- * Wire layout is proto/trk_ble_command.yaml (version 3), trk_ble_chunk.yaml and trk_ble_status.yaml (version 5;
+ * Wire layout is proto/trk_ble_command.yaml, trk_ble_chunk.yaml and trk_ble_status.yaml (the status states the
+ * Tracker's protocol fingerprint, and the generated decoder refuses another protocol's;
  * the text-log settings are trk_ble_textlog_write.yaml and trk_ble_textlog.yaml;
  * storage's verdict on a mark copied or delete is trk_ble_verdict.yaml;
  * docs/design/board/tracker/channels.md, Log download). Browser: globalThis.LogDownload. Node: module.exports.
@@ -14,22 +15,13 @@
   const COMMANDS = "8aa1c003-c0de-4b1e-9a11-58414f2d4753";
   const DATA = "8aa1c004-c0de-4b1e-9a11-58414f2d4753";
   const UNLOCK = "8aa1c005-c0de-4b1e-9a11-58414f2d4753";
-  const UNLOCK_VALUE = 0x01; // the unlock write: this one byte (channels.md, Unlock)
   const PROFILE = "8aa1c006-c0de-4b1e-9a11-58414f2d4753"; // the flight profile (trk_ble_profile*.yaml, #778)
   const TEXTLOG = "8aa1c007-c0de-4b1e-9a11-58414f2d4753"; // text-log settings (trk_ble_textlog*.yaml, #830)
-  const TEXTLOG_BYTES = 28;
   const VERDICT = "8aa1c008-c0de-4b1e-9a11-58414f2d4753"; // storage's verdict on a mark copied or delete (trk_ble_verdict.yaml, #1077)
-  const VERDICT_BYTES = 16;
   const JUDGED_POLL_MS = 200;
   const JUDGED_POLLS = 10;
-  // The text logger's two paths, in its order (proto/trk_ble_textlog_write.yaml).
+  // The page's words for the text logger's two paths, in its order (proto/trk_ble_textlog_write.yaml).
   const TEXTLOG_PATHS = ["Bench (USB)", "Flight log"];
-  const TEXTLOG_LEVELS = ["error", "warn", "info", "debug"];
-  const TEXTLOG_RESULT = ["none", "applied", "locked", "bad_write"]; // textlog_write_result
-  const VERSION = 5; // the status characteristic's (proto/trk_ble_status.yaml): copied, the log's format and the Arm check's room (#1227)
-  const MTU_PREFERRED = 517;
-  const STATUS_BYTES = 160;
-  const LIST_MAX = 8;
   const UNLOCK_POLL_MS = 200;
   const UNLOCK_POLLS = 10;
   function viewOf(buf) {
@@ -76,13 +68,19 @@
   const STATUS_FLAG = bitsOf(C.fieldOf("trk_ble_status", "flags"));
   const LOG_FLAG = bitsOf(C.fieldOf("trk_ble_status", "log_flags"));
   const ROOM = bitsOf(C.fieldOf("trk_ble_status", "room"));
+  const LIST_MAX = C.fieldOf("trk_ble_status", "log_id").count;
+  // The text logger's level names by value (proto/trk_ble_textlog.yaml).
+  const TEXTLOG_LEVELS = (function () {
+    const e = C.enumOf(C.fieldOf("trk_ble_textlog", "level"));
+    const out = [];
+    Object.keys(e).forEach(function (k) { out[e[k]] = k; });
+    return out;
+  })();
 
   function parseStatus(buf, M) {
-    const bytes = bytesOf(buf);
-    if (bytes.length !== STATUS_BYTES) return { err: "status is " + bytes.length + " bytes" };
     let m;
     try {
-      m = codec(M).decodeWire("trk_ble_status", bytes);
+      m = codec(M).decodeWire("trk_ble_status", bytesOf(buf));
     } catch (e) {
       return { err: "not a status: " + String(e.message || e) };
     }
@@ -97,14 +95,13 @@
         gpsTime: (m.log_flags[i] & LOG_FLAG.gps_time) !== 0,
         flight: (m.log_flags[i] & LOG_FLAG.flight) !== 0,
         copied: (m.log_flags[i] & LOG_FLAG.copied) !== 0,
-        // this firmware's format, another (older or later), or unknown (from before logs carried one): only this
-        // firmware's is read, so only that one downloads (storage.md, The log, Formats)
-        format: m.log_flags[i] & LOG_FLAG.other_format ? "other" : m.log_flags[i] & LOG_FLAG.unknown_format ? "unknown" : "this",
+        // this firmware's format or another (older or later): only this firmware's is read, so only that one
+        // downloads (storage.md, The log, Formats)
+        format: m.log_flags[i] & LOG_FLAG.other_format ? "other" : "this",
         closeReason: m.close_reason[i],
       });
     }
     return {
-      version: m.version,
       state: m.state,
       radio: m.radio,
       flags: m.flags,
@@ -144,18 +141,22 @@
     return codec(M).encodeWire("trk_ble_chunk", { flags: flags, log_id: logId >>> 0, offset: offset >>> 0, payload: body, crc: crc32(body) });
   }
 
-  // Write the unlock (one byte, 0x01) and read the rocket's one-byte cmd_result. The answer reads 0
-  // until flight has judged it, so the read repeats a few times. The page decides nothing: flight judges.
-  function exchangeUnlock(ch, waitMs) {
-    const body = Uint8Array.of(UNLOCK_VALUE);
+  // The unlock write (proto/trk_ble_unlock_write.yaml).
+  function encodeUnlock(M) {
+    return codec(M).encodeWire("trk_ble_unlock_write", {});
+  }
+  // Write the unlock and read the rocket's answer, a cmd_result code (proto/trk_ble_unlock.yaml). The answer reads
+  // none until flight has judged it, so the read repeats a few times. The page decides nothing: flight judges.
+  function exchangeUnlock(ch, waitMs, M) {
+    const C = codec(M);
+    const none = C.enumOf(C.fieldOf("trk_ble_unlock", "result")).none;
+    const body = encodeUnlock(C);
     const pause = waitMs === undefined ? UNLOCK_POLL_MS : waitMs;
     const write = ch.writeValueWithResponse ? ch.writeValueWithResponse(body) : ch.writeValue(body);
     function read(left) {
       return Promise.resolve(ch.readValue()).then(function (got) {
-        const dv = viewOf(got);
-        if (dv.byteLength < 1) throw new Error("rocket returned no unlock result");
-        const result = dv.getUint8(0);
-        if (result !== 0 || left <= 1) return result;
+        const result = C.decodeWire("trk_ble_unlock", bytesOf(got)).result;
+        if (result !== none || left <= 1) return result;
         return new Promise(function (done) { setTimeout(done, pause); }).then(function () { return read(left - 1); });
       });
     }
@@ -165,11 +166,9 @@
   // The verdict characteristic's value (proto/trk_ble_verdict.yaml): storage's judgement of one mark copied or delete,
   // notified once for each, a repeated refusal included. The page matches it to the request it sent by op and log.
   function parseVerdict(buf, M) {
-    const bytes = bytesOf(buf);
-    if (bytes.length !== VERDICT_BYTES) return { err: "verdict is " + bytes.length + " bytes" };
     let m;
     try {
-      m = codec(M).decodeWire("trk_ble_verdict", bytes);
+      m = codec(M).decodeWire("trk_ble_verdict", bytesOf(buf));
     } catch (e) {
       return { err: "not a verdict: " + String(e.message || e) };
     }
@@ -195,11 +194,10 @@
   // The text-log characteristic's read (proto/trk_ble_textlog.yaml): each path as the Tracker's text logger holds
   // it, whether it refuses changes now, and the last write's answer. The page keeps nothing of its own.
   function parseTextlog(buf, M) {
-    const bytes = bytesOf(buf);
-    if (bytes.length !== TEXTLOG_BYTES) return { err: "text-log settings are " + bytes.length + " bytes" };
+    const C = codec(M);
     let m;
     try {
-      m = codec(M).decodeWire("trk_ble_textlog", bytes);
+      m = C.decodeWire("trk_ble_textlog", bytesOf(buf));
     } catch (e) {
       return { err: "not text-log settings: " + String(e.message || e) };
     }
@@ -207,7 +205,11 @@
     for (let i = 0; i < TEXTLOG_PATHS.length; i++) {
       paths.push({ enabled: m.enabled[i] !== 0, level: m.level[i], rate: m.budget_rate[i], burst: m.budget_burst[i] });
     }
-    return { locked: (m.flags & 1) !== 0, judged: (m.flags & 2) !== 0, result: m.result, writeId: m.write_id, paths: paths };
+    const flags = C.bitNames(C.fieldOf("trk_ble_textlog", "flags"), m.flags);
+    return {
+      locked: flags.indexOf("locked") >= 0, judged: flags.indexOf("judged") >= 0,
+      result: C.enumName(C.fieldOf("trk_ble_textlog", "result"), m.result), writeId: m.write_id, paths: paths,
+    };
   }
 
   // One path's whole setting as the phone writes it: req = {writeId, path, level, enabled, rate, burst}.
@@ -244,7 +246,7 @@
   // The Tracker's answer to a text-log write, as the line the page shows.
   function textlogAnswerText(p) {
     if (p.err) return "Text-log change not sent: " + p.err;
-    const r = TEXTLOG_RESULT[p.result];
+    const r = p.result;
     if (r === "applied") return "Text-log change applied.";
     if (r === "locked") return "Refused: text-log changes are locked from arm until the rocket is unlocked.";
     if (r === "bad_write") return "Refused: the Tracker did not accept that setting.";
@@ -254,7 +256,7 @@
   // The status flags as the reasons the page shows (proto/trk_ble_status.yaml flags). sending is a
   // state, not a reason, so it has no text here.
   const STATUS_REASON = [
-    [STATUS_FLAG.refused, "download refused: the Tracker sends logs only in Safe or in Retrieval, not after its low-battery stop, " +
+    [STATUS_FLAG.refused, "download refused: the Tracker sends logs only in Safe or in Retrieval, " +
       "and only in a format it reads"],
     [STATUS_FLAG.id_mismatch, "the last request named a log the Tracker does not have; the list is read again"],
     [STATUS_FLAG.bad_offset, "the last request asked for a byte past the end of the log"],
@@ -278,8 +280,7 @@
     const short = roomShort(st);
     if (short) out.push({ k: "Room", text: short, kind: "stop" });
     if (st.room & ROOM.erasing) out.push({ k: "Erasing", text: "a delete is being erased; Arm waits until it ends", kind: "stop" });
-    if (st.room & ROOM.stopped) out.push({ k: "Writing", text: "stopped on low battery for the rest of this log", kind: "warn" });
-    else if (open && st.room & ROOM.cant_write) out.push({ k: "Writing", text: "the log is full: nothing more is written", kind: "warn" });
+    if (open && st.room & ROOM.cant_write) out.push({ k: "Writing", text: "the log is full: nothing more is written", kind: "warn" });
     return out;
   }
   const KIB_MAX = 65535;
@@ -330,7 +331,6 @@
   // A log in another or unknown format: listed but not read here (storage.md, The log, Formats).
   function formatText(l) {
     if (l.format === "other") return "another format: load firmware that can read it";
-    if (l.format === "unknown") return "unknown format, from before logs carried one: load firmware that can read it";
     return "";
   }
 
@@ -658,7 +658,8 @@
 
   // The offload name in a log (proto/log_record.yaml, log_name), the last one that holds: 1..46 bytes from
   // the file-name set. The page saves the file under it, so a byte outside the set refuses the name.
-  const LOG_NAME_MAX = 46;
+  const LOG_NAME_MAX = C.TABLE.log.types.find(function (t) { return t.name === "log_name"; })
+    .fields.find(function (f) { return f.name === "name"; }).count;
   function nameChar(c) {
     return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 45 || c === 95;
   }
@@ -695,8 +696,11 @@
   const GPS_LEAP_S = 18;
   const US_PER_MS = 1000n;
   const PER_BILLION = 1000000000n;
-  const MARKER_REBOOT = 3; // proto/log_record.yaml, marker kind reboot
-  const TIME_MODEL_VALID = 1; // proto/topics/time_model.yaml, flags bit 0
+  // The marker kind a reboot writes (proto/log_record.yaml) and the time model's flags (proto/topics/time_model.yaml).
+  const MARKER_REBOOT = C.enumOf(C.TABLE.log.types.find(function (t) { return t.name === "marker"; })
+    .fields.find(function (f) { return f.name === "kind"; })).reboot;
+  const TIME_MODEL_FLAGS = C.TABLE.layouts.find(function (l) { return l.name === "time_model"; })
+    .fields.find(function (f) { return f.name === "flags"; });
 
   // A log's GPS start from the page's copy of it, for a log the Tracker lists without one because it
   // resumed after a reboot (#592; DESIGN.md, Time: conversion to GPS time happens
@@ -717,7 +721,7 @@
         continue;
       }
       if (r.name === "marker" && r.values && r.values.kind === MARKER_REBOOT) break;
-      if (r.name === "time_model" && r.values && (r.values.flags & TIME_MODEL_VALID) !== 0) model = r.values;
+      if (r.name === "time_model" && r.values && C.bitNames(TIME_MODEL_FLAGS, r.values.flags).indexOf("valid") >= 0) model = r.values;
     }
     if (start === null || model === null) return null;
     const rate = BigInt(model.rate_ppb);
@@ -853,8 +857,8 @@
     return logs.find(function (l) { return l.logId === logId; }) || null;
   };
   Session.prototype.onStatus = function (st) {
-    if (st.err || st.version !== VERSION) {
-      this.err = "Tracker status not read: " + (st.err || "version " + st.version);
+    if (st.err) {
+      this.err = "Tracker status not read: " + st.err;
       return null;
     }
     this.err = "";
@@ -1260,9 +1264,8 @@
     DATA: DATA,
     UNLOCK: UNLOCK,
     VERDICT: VERDICT,
-    UNLOCK_VALUE: UNLOCK_VALUE,
+    encodeUnlock: encodeUnlock,
     TEXTLOG: TEXTLOG,
-    TEXTLOG_BYTES: TEXTLOG_BYTES,
     PROFILE: PROFILE,
     exchangeJudged: exchangeJudged,
     parseTextlog: parseTextlog,
@@ -1281,8 +1284,6 @@
     roomLines: roomLines,
     roomShort: roomShort,
     PAYLOAD_MAX: PAYLOAD_MAX,
-    MTU_PREFERRED: MTU_PREFERRED,
-    VERSION: VERSION,
     parseStatus: parseStatus,
     parseChunk: parseChunk,
     encodeCommand: encodeCommand,

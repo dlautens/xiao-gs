@@ -601,13 +601,14 @@
     });
   }
 
-  // A close with a reason shows its close_reason name in words (power on, low battery), or its number when the
+  // A close with a reason shows its close_reason name in words (power on, new load), or its number when the
   // name is unknown; reason 0 stays "Log closed". The Bench list words it the same way (#1076).
   function markText(m) {
     if (m.kind === "close") {
       return m.reason ? "Log closed: " + m.reason.replace(/_/g, " ") : "Log closed";
     }
-    return { open: "Log opened", reboot: "Restart, log resumed" }[m.kind] || m.kind;
+    return { open: "Log opened", reboot: "Restart, log resumed", unlock: "Unlocked: back in Safe, log still open" }[m.kind] ||
+      m.kind;
   }
 
   root.FlightReview = { mount: mount, derive: derive, openFromAddress: openFromAddress, watchFile: watchFile, markText: markText };

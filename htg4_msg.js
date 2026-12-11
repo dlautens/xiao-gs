@@ -25,92 +25,11 @@ const TABLE = {
    }
   }
  },
- "current": {
-  "accel_health": 1,
-  "baro_health": 2,
-  "baro_sample": 1,
-  "ble_command_outcome": 1,
-  "ble_log_request": 3,
-  "ble_log_verdict": 2,
-  "ble_state": 3,
-  "boot_report": 3,
-  "boot_restore": 1,
-  "clock_offset": 1,
-  "fire_request": 1,
-  "flight_health": 1,
-  "flight_profile": 3,
-  "flight_state": 1,
-  "gps_health": 2,
-  "gps_pvt": 3,
-  "gps_raw": 1,
-  "gps_week": 1,
-  "gs_last": 1,
-  "gs_packet": 1,
-  "gs_phone_clock": 1,
-  "gs_phone_fix": 1,
-  "gs_report": 2,
-  "gs_request": 2,
-  "gs_rx_counts": 1,
-  "gs_uplink": 1,
-  "gs_uplink_sent": 1,
-  "guide_command": 2,
-  "guide_command_outcome": 1,
-  "guide_link_facts": 1,
-  "guide_log_block": 1,
-  "guide_log_stored": 1,
-  "health_board": 5,
-  "health_command_outcome": 1,
-  "highg_sample": 1,
-  "imu_sample": 1,
-  "last_fix": 1,
-  "led_request": 1,
-  "link_facts": 2,
-  "link_stats": 1,
-  "log_density": 1,
-  "log_recovery": 9,
-  "logger_health": 5,
-  "lora_health": 1,
-  "low_battery_stop": 1,
-  "nav_correction": 1,
-  "nav_state": 1,
-  "park_flush": 1,
-  "power_level": 1,
-  "pyro_cont": 1,
-  "pyro_status": 2,
-  "qwiic_request": 1,
-  "reported_state": 10,
-  "retrieval_fix": 1,
-  "retrieval_next_wake": 1,
-  "retrieval_profile": 1,
-  "retrieval_wake": 1,
-  "supervisor_health": 1,
-  "time_model": 1,
-  "trk_accel": 2,
-  "trk_accel_raw": 1,
-  "trk_baro": 3,
-  "trk_command_counter": 2,
-  "trk_command_outcome": 3,
-  "trk_command_restore": 3,
-  "trk_decision": 1,
-  "trk_event": 4,
-  "trk_last_command": 1,
-  "trk_nav": 4,
-  "trk_power": 2,
-  "trk_profile_write": 2,
-  "trk_restart": 7,
-  "trk_unlock_answer": 1,
-  "trk_unlock_request": 2,
-  "usb_log_request": 2,
-  "usb_state": 1,
-  "usb_unlock_request": 2,
-  "valid_command": 3
- },
  "enums": {
   "close_reason": {
-   "doc": "Why a log closed: the reason byte of its close mark (marker reason), and each listed log's close_reason in the Bluetooth status (trk_ble_status). The page words a reason from its name here; a code with no name shows as its number (#841, #1076). 0 for every mark that closes nothing. new_load and power_on: a power-up into Safe closed the log an earlier power-up left open. low_battery: the low-battery stop ended the log's writing (storage.md, Writing, Low battery).",
+   "doc": "Why a log closed: the reason byte of its close mark (marker reason), and each listed log's close_reason in the Bluetooth status (trk_ble_status). The page words a reason from its name here; a code with no name shows as its number (#841, #1076). 0 for every mark that closes nothing. new_load and power_on: a power-up whose last restart record said pad Safe closed the log an earlier power-up left open (storage.md, The log).",
    "type": "u8",
    "values": {
-    "low_battery": 3,
     "new_load": 1,
     "not_given": 0,
     "power_on": 2
@@ -132,6 +51,28 @@ const TABLE = {
     "takes": 1
    }
   },
+  "cmd_result": {
+   "doc": "A command's outcome, from an actor's outcome topic or lora's own refusal (wrong_path, replay, busy, not_applied): the packet's cmd_result, and the Tracker's answer to the unlock on Bluetooth and USB (proto/trk_ble_unlock.yaml). none is no outcome yet. no_beeper is a beeper Find refused because no Guide is installed; the page shows 'no beeper on this rocket'. not_applied is 'not applied, tap again'. moving is the unlock stillness check (issue #359). wrong_path is a command not valid on the path it arrived on. unknown_option is a Bluetooth or USB unlock write that isn't the unlock: ble or usb answers it and flight gets nothing; the page shows 'this Tracker doesn't know that option'. no_sim is a sim command on a build with no on-board sim yet (#653): lora answers it itself so the hold ends at once; the page shows 'sim isn't in this build'. worked_not_logged is a Disarm, Unlock or retrieval-profile change that took effect through the reset copies while the log couldn't take its record (the log full); the page shows 'done, not logged' (docs/design/board/tracker/storage.md, Restart).",
+   "type": "u8",
+   "values": {
+    "bad_signature": 4,
+    "busy": 12,
+    "moving": 14,
+    "no_beeper": 16,
+    "no_sim": 18,
+    "nogo": 5,
+    "none": 0,
+    "not_applied": 13,
+    "replay": 3,
+    "sim_rule": 7,
+    "unknown_option": 17,
+    "warn_not_acked": 6,
+    "worked": 1,
+    "worked_not_logged": 19,
+    "wrong_path": 15,
+    "wrong_phase": 2
+   }
+  },
   "cmd_retry_rule": {
    "doc": "The ground station's retry rule (lora_uplink_cmd.send): retry repeats the held command until a packet judges it or the hold ends; once sends it a single time and drops it without a no-reply.",
    "type": "u8",
@@ -141,7 +82,7 @@ const TABLE = {
    }
   },
   "event_code": {
-   "doc": "A flight event, declared here because flight writes the events. The first codes are flight's detector events, Burnout (motor burnout seen) among them; the LoRa packet's event block references it (docs/design/board/tracker/lora.md, The packet). New ones, such as the Guide's drogue and main, are added without a packet version bump.",
+   "doc": "A flight event, declared here because flight writes the events. The first codes are flight's detector events, Burnout (motor burnout seen) among them; the LoRa packet's event block references it (docs/design/board/tracker/lora.md, The packet). New ones, such as the Guide's drogue and main, are added at the end.",
    "type": "u8",
    "values": {
     "apogee": 2,
@@ -337,11 +278,6 @@ const TABLE = {
      "level": "faulted",
      "no_guide": "block"
     },
-    "logger_writing_stopped": {
-     "guide": "show",
-     "level": "degraded",
-     "no_guide": "show"
-    },
     "lora_not_reported": {
      "guide": "block",
      "level": "not_reported",
@@ -427,7 +363,6 @@ const TABLE = {
     "logger_not_reported": 48,
     "logger_psram_missing": 61,
     "logger_room_short": 56,
-    "logger_writing_stopped": 53,
     "lora_not_reported": 64,
     "lora_radio_faulted": 72,
     "lora_send_failing": 73,
@@ -632,6 +567,27 @@ const TABLE = {
     "wrong_state": 2
    }
   },
+  "pyro_continuity": {
+   "doc": "One firing channel's continuity class: the topic's and the packet's pyro_cont, and the fire record's cont_before and cont_after.",
+   "type": "u8",
+   "values": {
+    "marginal": 1,
+    "ok": 2,
+    "open": 0,
+    "unknown": 3
+   }
+  },
+  "retrieval_step": {
+   "doc": "How far retrieval has got (docs/design/board/tracker/flight.md): latched after landing, a Find received, Bluetooth on, an unlock pending. The one list for reported_state, the restart record and the packet's flags.",
+   "type": "u8",
+   "values": {
+    "ble_on": 3,
+    "find_received": 2,
+    "latched": 1,
+    "none": 0,
+    "unlock_pending": 4
+   }
+  },
   "state": {
    "doc": "The flight state, one list for the Tracker, the Guide and the web page. Recovery means parachute deployment and Retrieval means finding the landed rocket. A reader takes an unknown code as no state.",
    "type": "u8",
@@ -681,6 +637,7 @@ const TABLE = {
    }
   }
  },
+ "fingerprint": 1312546987,
  "frame": [
   {
    "bytes": {
@@ -768,8 +725,7 @@ const TABLE = {
      }
     ],
     "size": 12
-   },
-   "version": 6
+   }
   },
   {
    "bytes": {
@@ -840,8 +796,7 @@ const TABLE = {
      }
     ],
     "size": 4
-   },
-   "version": 3
+   }
   },
   {
    "bytes": {
@@ -867,8 +822,7 @@ const TABLE = {
    "trailer": {
     "fields": [],
     "size": 0
-   },
-   "version": 1
+   }
   }
  ],
  "generated_by": "GENERATED by tools/msggen/msggen.py from the proto/ YAML schemas. Do not edit; run tools/msggen/msggen.py.",
@@ -890,7 +844,7 @@ const TABLE = {
    },
    {
     "count": 1,
-    "name": "version",
+    "name": "pad0",
     "offset": 10,
     "type": "u8",
     "unit": "1"
@@ -915,8 +869,7 @@ const TABLE = {
     "unit": "1"
    }
   ],
-  "size": 16,
-  "version": 1
+  "size": 16
  },
  "layouts": [
   {
@@ -967,8 +920,7 @@ const TABLE = {
    "id": 1083,
    "kind": "bus",
    "name": "accel_health",
-   "size": 12,
-   "version": 1
+   "size": 12
   },
   {
    "fields": [
@@ -1018,8 +970,7 @@ const TABLE = {
    "id": 1050,
    "kind": "bus",
    "name": "baro_health",
-   "size": 12,
-   "version": 2
+   "size": 12
   },
   {
    "fields": [
@@ -1060,8 +1011,7 @@ const TABLE = {
    "id": 260,
    "kind": "bus",
    "name": "baro_sample",
-   "size": 12,
-   "version": 1
+   "size": 12
   },
   {
    "fields": [
@@ -1090,8 +1040,7 @@ const TABLE = {
    "id": 1067,
    "kind": "bus",
    "name": "ble_command_outcome",
-   "size": 4,
-   "version": 1
+   "size": 4
   },
   {
    "fields": [
@@ -1141,8 +1090,7 @@ const TABLE = {
    "id": 1068,
    "kind": "bus",
    "name": "ble_log_request",
-   "size": 12,
-   "version": 3
+   "size": 12
   },
   {
    "fields": [
@@ -1190,8 +1138,7 @@ const TABLE = {
    "id": 1090,
    "kind": "bus",
    "name": "ble_log_verdict",
-   "size": 12,
-   "version": 2
+   "size": 12
   },
   {
    "fields": [
@@ -1245,8 +1192,7 @@ const TABLE = {
    "id": 1066,
    "kind": "bus",
    "name": "ble_state",
-   "size": 12,
-   "version": 3
+   "size": 12
   },
   {
    "fields": [
@@ -1419,8 +1365,7 @@ const TABLE = {
    "id": 1084,
    "kind": "bus",
    "name": "boot_report",
-   "size": 56,
-   "version": 3
+   "size": 56
   },
   {
    "fields": [
@@ -1458,8 +1403,7 @@ const TABLE = {
    "id": 1074,
    "kind": "bus",
    "name": "boot_restore",
-   "size": 4,
-   "version": 1
+   "size": 4
   },
   {
    "fields": [
@@ -1519,8 +1463,7 @@ const TABLE = {
    "id": 519,
    "kind": "bus",
    "name": "clock_offset",
-   "size": 32,
-   "version": 1
+   "size": 32
   },
   {
    "fields": [
@@ -1549,8 +1492,7 @@ const TABLE = {
    "id": 516,
    "kind": "bus",
    "name": "fire_request",
-   "size": 8,
-   "version": 1
+   "size": 8
   },
   {
    "fields": [
@@ -1566,8 +1508,7 @@ const TABLE = {
    "id": 1072,
    "kind": "bus",
    "name": "flight_health",
-   "size": 4,
-   "version": 1
+   "size": 4
   },
   {
    "fields": [
@@ -1695,8 +1636,7 @@ const TABLE = {
    "id": 1080,
    "kind": "bus",
    "name": "flight_profile",
-   "size": 136,
-   "version": 3
+   "size": 136
   },
   {
    "fields": [
@@ -1789,8 +1729,7 @@ const TABLE = {
    "id": 515,
    "kind": "bus",
    "name": "flight_state",
-   "size": 24,
-   "version": 1
+   "size": 24
   },
   {
    "fields": [
@@ -1926,8 +1865,7 @@ const TABLE = {
    "id": 1043,
    "kind": "bus",
    "name": "gps_health",
-   "size": 36,
-   "version": 2
+   "size": 36
   },
   {
    "fields": [
@@ -2064,8 +2002,7 @@ const TABLE = {
    "id": 1025,
    "kind": "bus",
    "name": "gps_pvt",
-   "size": 52,
-   "version": 3
+   "size": 52
   },
   {
    "fields": [
@@ -2129,8 +2066,7 @@ const TABLE = {
    "id": 1044,
    "kind": "bus",
    "name": "gps_raw",
-   "size": 240,
-   "version": 1
+   "size": 240
   },
   {
    "fields": [
@@ -2159,8 +2095,7 @@ const TABLE = {
    "id": 1045,
    "kind": "bus",
    "name": "gps_week",
-   "size": 4,
-   "version": 1
+   "size": 4
   },
   {
    "fields": [
@@ -2224,8 +2159,7 @@ const TABLE = {
    "id": 1547,
    "kind": "bus",
    "name": "gs_last",
-   "size": 88,
-   "version": 1
+   "size": 88
   },
   {
    "fields": [
@@ -2254,8 +2188,7 @@ const TABLE = {
    "id": 1537,
    "kind": "bus",
    "name": "gs_packet",
-   "size": 68,
-   "version": 1
+   "size": 68
   },
   {
    "fields": [
@@ -2270,8 +2203,7 @@ const TABLE = {
    "id": 1545,
    "kind": "bus",
    "name": "gs_phone_clock",
-   "size": 8,
-   "version": 1
+   "size": 8
   },
   {
    "fields": [
@@ -2307,8 +2239,7 @@ const TABLE = {
    "id": 1546,
    "kind": "bus",
    "name": "gs_phone_fix",
-   "size": 12,
-   "version": 1
+   "size": 12
   },
   {
    "fields": [
@@ -2393,8 +2324,7 @@ const TABLE = {
    "id": 1542,
    "kind": "bus",
    "name": "gs_report",
-   "size": 24,
-   "version": 2
+   "size": 24
   },
   {
    "fields": [
@@ -2423,8 +2353,7 @@ const TABLE = {
    "id": 1541,
    "kind": "bus",
    "name": "gs_request",
-   "size": 4,
-   "version": 2
+   "size": 4
   },
   {
    "fields": [
@@ -2453,8 +2382,7 @@ const TABLE = {
    "id": 1538,
    "kind": "bus",
    "name": "gs_rx_counts",
-   "size": 12,
-   "version": 1
+   "size": 12
   },
   {
    "fields": [
@@ -2501,8 +2429,7 @@ const TABLE = {
    "id": 1539,
    "kind": "bus",
    "name": "gs_uplink",
-   "size": 32,
-   "version": 1
+   "size": 32
   },
   {
    "fields": [
@@ -2517,8 +2444,7 @@ const TABLE = {
    "id": 1540,
    "kind": "bus",
    "name": "gs_uplink_sent",
-   "size": 4,
-   "version": 1
+   "size": 4
   },
   {
    "fields": [
@@ -2554,8 +2480,7 @@ const TABLE = {
    "id": 1061,
    "kind": "bus",
    "name": "guide_command",
-   "size": 8,
-   "version": 2
+   "size": 8
   },
   {
    "fields": [
@@ -2584,8 +2509,7 @@ const TABLE = {
    "id": 517,
    "kind": "bus",
    "name": "guide_command_outcome",
-   "size": 4,
-   "version": 1
+   "size": 4
   },
   {
    "fields": [
@@ -2649,7 +2573,7 @@ const TABLE = {
     },
     {
      "bits": {
-      "catalogue_match": 2,
+      "fingerprint_match": 2,
       "fw_match": 3,
       "peer_known": 1,
       "up": 0
@@ -2671,8 +2595,7 @@ const TABLE = {
    "id": 520,
    "kind": "bus",
    "name": "guide_link_facts",
-   "size": 24,
-   "version": 1
+   "size": 24
   },
   {
    "fields": [
@@ -2725,8 +2648,7 @@ const TABLE = {
    "id": 1078,
    "kind": "bus",
    "name": "guide_log_block",
-   "size": 1000,
-   "version": 1
+   "size": 1000
   },
   {
    "fields": [
@@ -2773,8 +2695,7 @@ const TABLE = {
    "id": 1079,
    "kind": "bus",
    "name": "guide_log_stored",
-   "size": 12,
-   "version": 1
+   "size": 12
   },
   {
    "fields": [
@@ -2843,8 +2764,7 @@ const TABLE = {
    "id": 1051,
    "kind": "bus",
    "name": "health_board",
-   "size": 40,
-   "version": 5
+   "size": 40
   },
   {
    "fields": [
@@ -2873,8 +2793,7 @@ const TABLE = {
    "id": 1071,
    "kind": "bus",
    "name": "health_command_outcome",
-   "size": 4,
-   "version": 1
+   "size": 4
   },
   {
    "fields": [
@@ -2924,8 +2843,7 @@ const TABLE = {
    "id": 258,
    "kind": "bus",
    "name": "highg_sample",
-   "size": 56,
-   "version": 1
+   "size": 56
   },
   {
    "fields": [
@@ -2975,8 +2893,7 @@ const TABLE = {
    "id": 257,
    "kind": "bus",
    "name": "imu_sample",
-   "size": 104,
-   "version": 1
+   "size": 104
   },
   {
    "fields": [
@@ -3043,8 +2960,7 @@ const TABLE = {
    "id": 1064,
    "kind": "bus",
    "name": "last_fix",
-   "size": 24,
-   "version": 1
+   "size": 24
   },
   {
    "fields": [
@@ -3083,8 +2999,7 @@ const TABLE = {
    "id": 1060,
    "kind": "bus",
    "name": "led_request",
-   "size": 4,
-   "version": 1
+   "size": 4
   },
   {
    "fields": [
@@ -3148,7 +3063,7 @@ const TABLE = {
     },
     {
      "bits": {
-      "catalogue_match": 2,
+      "fingerprint_match": 2,
       "fw_match": 3,
       "parked": 4,
       "peer_known": 1,
@@ -3171,8 +3086,7 @@ const TABLE = {
    "id": 1076,
    "kind": "bus",
    "name": "link_facts",
-   "size": 24,
-   "version": 2
+   "size": 24
   },
   {
    "fields": [
@@ -3264,8 +3178,7 @@ const TABLE = {
    "id": 1036,
    "kind": "bus",
    "name": "link_stats",
-   "size": 92,
-   "version": 1
+   "size": 92
   },
   {
    "fields": [
@@ -3287,8 +3200,7 @@ const TABLE = {
    "id": 1048,
    "kind": "bus",
    "name": "log_density",
-   "size": 4,
-   "version": 1
+   "size": 4
   },
   {
    "fields": [
@@ -3307,7 +3219,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "count": 72,
+     "count": 80,
      "name": "restart",
      "offset": 8,
      "type": "u8",
@@ -3316,7 +3228,7 @@ const TABLE = {
     {
      "count": 52,
      "name": "fix",
-     "offset": 80,
+     "offset": 88,
      "type": "u8",
      "unit": "1"
     },
@@ -3330,14 +3242,14 @@ const TABLE = {
      },
      "count": 1,
      "name": "flags",
-     "offset": 132,
+     "offset": 140,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 3,
      "name": "pad0",
-     "offset": 133,
+     "offset": 141,
      "type": "u8",
      "unit": "1"
     }
@@ -3345,8 +3257,7 @@ const TABLE = {
    "id": 1059,
    "kind": "bus",
    "name": "log_recovery",
-   "size": 136,
-   "version": 9
+   "size": 144
   },
   {
    "fields": [
@@ -3478,8 +3389,7 @@ const TABLE = {
       "flight_log": 6,
       "oldest_copied": 7,
       "open": 0,
-      "restart_landed": 5,
-      "stopped": 4
+      "restart_landed": 5
      },
      "count": 1,
      "name": "flags",
@@ -3505,8 +3415,7 @@ const TABLE = {
    "id": 1058,
    "kind": "bus",
    "name": "logger_health",
-   "size": 68,
-   "version": 5
+   "size": 68
   },
   {
    "fields": [
@@ -3522,34 +3431,7 @@ const TABLE = {
    "id": 1073,
    "kind": "bus",
    "name": "lora_health",
-   "size": 4,
-   "version": 1
-  },
-  {
-   "fields": [
-    {
-     "count": 1,
-     "enum": {
-      "low_pack": 1
-     },
-     "name": "reason",
-     "offset": 0,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 3,
-     "name": "pad0",
-     "offset": 1,
-     "type": "u8",
-     "unit": "1"
-    }
-   ],
-   "id": 1057,
-   "kind": "bus",
-   "name": "low_battery_stop",
-   "size": 4,
-   "version": 1
+   "size": 4
   },
   {
    "fields": [
@@ -3635,8 +3517,7 @@ const TABLE = {
    "id": 514,
    "kind": "bus",
    "name": "nav_correction",
-   "size": 100,
-   "version": 1
+   "size": 100
   },
   {
    "fields": [
@@ -3705,8 +3586,7 @@ const TABLE = {
    "id": 513,
    "kind": "bus",
    "name": "nav_state",
-   "size": 72,
-   "version": 1
+   "size": 72
   },
   {
    "fields": [
@@ -3721,8 +3601,7 @@ const TABLE = {
    "id": 1065,
    "kind": "bus",
    "name": "park_flush",
-   "size": 4,
-   "version": 1
+   "size": 4
   },
   {
    "fields": [
@@ -3744,8 +3623,7 @@ const TABLE = {
    "id": 1046,
    "kind": "bus",
    "name": "power_level",
-   "size": 4,
-   "version": 1
+   "size": 4
   },
   {
    "fields": [
@@ -3753,6 +3631,14 @@ const TABLE = {
      "count": 1,
      "name": "cont",
      "offset": 0,
+     "parts": {
+      "ch": {
+       "count": 4,
+       "enum_ref": "pyro_continuity",
+       "lsb": 0,
+       "width": 2
+      }
+     },
      "type": "u8",
      "unit": "1"
     },
@@ -3767,8 +3653,7 @@ const TABLE = {
    "id": 771,
    "kind": "bus",
    "name": "pyro_cont",
-   "size": 4,
-   "version": 1
+   "size": 4
   },
   {
    "fields": [
@@ -3839,8 +3724,7 @@ const TABLE = {
    "id": 769,
    "kind": "bus",
    "name": "pyro_status",
-   "size": 10,
-   "version": 2
+   "size": 10
   },
   {
    "fields": [
@@ -3873,8 +3757,7 @@ const TABLE = {
    "id": 1075,
    "kind": "bus",
    "name": "qwiic_request",
-   "size": 4,
-   "version": 1
+   "size": 4
   },
   {
    "fields": [
@@ -3931,13 +3814,7 @@ const TABLE = {
     },
     {
      "count": 1,
-     "enum": {
-      "ble_on": 3,
-      "find_received": 2,
-      "latched": 1,
-      "none": 0,
-      "unlock_pending": 4
-     },
+     "enum_ref": "retrieval_step",
      "name": "retrieval_step",
      "offset": 27,
      "type": "u8",
@@ -3966,8 +3843,7 @@ const TABLE = {
    "id": 1035,
    "kind": "bus",
    "name": "reported_state",
-   "size": 32,
-   "version": 10
+   "size": 32
   },
   {
    "fields": [
@@ -3982,8 +3858,7 @@ const TABLE = {
    "id": 1088,
    "kind": "bus",
    "name": "retrieval_fix",
-   "size": 4,
-   "version": 1
+   "size": 4
   },
   {
    "fields": [
@@ -4029,8 +3904,7 @@ const TABLE = {
    "id": 1085,
    "kind": "bus",
    "name": "retrieval_next_wake",
-   "size": 16,
-   "version": 1
+   "size": 16
   },
   {
    "fields": [
@@ -4069,8 +3943,7 @@ const TABLE = {
    "id": 1062,
    "kind": "bus",
    "name": "retrieval_profile",
-   "size": 4,
-   "version": 1
+   "size": 4
   },
   {
    "fields": [
@@ -4085,8 +3958,7 @@ const TABLE = {
    "id": 1047,
    "kind": "bus",
    "name": "retrieval_wake",
-   "size": 4,
-   "version": 1
+   "size": 4
   },
   {
    "fields": [
@@ -4147,8 +4019,7 @@ const TABLE = {
    "id": 1077,
    "kind": "bus",
    "name": "supervisor_health",
-   "size": 16,
-   "version": 1
+   "size": 16
   },
   {
    "fields": [
@@ -4194,8 +4065,7 @@ const TABLE = {
    "id": 1049,
    "kind": "bus",
    "name": "time_model",
-   "size": 32,
-   "version": 1
+   "size": 32
   },
   {
    "fields": [
@@ -4242,8 +4112,7 @@ const TABLE = {
    "id": 1027,
    "kind": "bus",
    "name": "trk_accel",
-   "size": 24,
-   "version": 2
+   "size": 24
   },
   {
    "fields": [
@@ -4284,8 +4153,7 @@ const TABLE = {
    "id": 1086,
    "kind": "bus",
    "name": "trk_accel_raw",
-   "size": 104,
-   "version": 1
+   "size": 104
   },
   {
    "fields": [
@@ -4347,8 +4215,7 @@ const TABLE = {
    "id": 1026,
    "kind": "bus",
    "name": "trk_baro",
-   "size": 20,
-   "version": 3
+   "size": 20
   },
   {
    "fields": [
@@ -4401,8 +4268,7 @@ const TABLE = {
    "id": 1053,
    "kind": "bus",
    "name": "trk_command_counter",
-   "size": 8,
-   "version": 2
+   "size": 8
   },
   {
    "fields": [
@@ -4431,8 +4297,7 @@ const TABLE = {
    "id": 1039,
    "kind": "bus",
    "name": "trk_command_outcome",
-   "size": 4,
-   "version": 3
+   "size": 4
   },
   {
    "fields": [
@@ -4493,8 +4358,7 @@ const TABLE = {
    "id": 1040,
    "kind": "bus",
    "name": "trk_command_restore",
-   "size": 12,
-   "version": 3
+   "size": 12
   },
   {
    "fields": [
@@ -4560,8 +4424,7 @@ const TABLE = {
    "id": 1063,
    "kind": "bus",
    "name": "trk_decision",
-   "size": 8,
-   "version": 1
+   "size": 8
   },
   {
    "fields": [
@@ -4642,8 +4505,7 @@ const TABLE = {
    "id": 1037,
    "kind": "bus",
    "name": "trk_event",
-   "size": 32,
-   "version": 4
+   "size": 32
   },
   {
    "fields": [
@@ -4672,8 +4534,7 @@ const TABLE = {
    "id": 1054,
    "kind": "bus",
    "name": "trk_last_command",
-   "size": 4,
-   "version": 1
+   "size": 4
   },
   {
    "fields": [
@@ -4805,8 +4666,7 @@ const TABLE = {
    "id": 1052,
    "kind": "bus",
    "name": "trk_nav",
-   "size": 64,
-   "version": 4
+   "size": 64
   },
   {
    "fields": [
@@ -4902,8 +4762,7 @@ const TABLE = {
    "id": 1028,
    "kind": "bus",
    "name": "trk_power",
-   "size": 28,
-   "version": 2
+   "size": 28
   },
   {
    "fields": [
@@ -4929,7 +4788,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "count": 132,
+     "count": 136,
      "name": "record",
      "offset": 8,
      "type": "u8",
@@ -4939,30 +4798,15 @@ const TABLE = {
    "id": 1081,
    "kind": "bus",
    "name": "trk_profile_write",
-   "size": 140,
-   "version": 2
+   "size": 144
   },
   {
    "fields": [
     {
-     "count": 20,
+     "count": 24,
      "name": "record",
      "offset": 0,
      "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 1,
-     "name": "cmd_next",
-     "offset": 20,
-     "type": "u16",
-     "unit": "1"
-    },
-    {
-     "count": 1,
-     "name": "last_code",
-     "offset": 22,
-     "type": "u16",
      "unit": "1"
     },
     {
@@ -4981,71 +4825,85 @@ const TABLE = {
     },
     {
      "count": 1,
-     "name": "pad_alt_m",
+     "name": "cmd_next",
      "offset": 40,
-     "type": "f32",
-     "unit": "m"
+     "type": "u16",
+     "unit": "1"
     },
     {
      "count": 1,
-     "name": "pad_bias_m",
+     "name": "last_code",
+     "offset": 42,
+     "type": "u16",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad_alt_m",
      "offset": 44,
      "type": "f32",
      "unit": "m"
     },
     {
      "count": 1,
-     "name": "event_seq",
+     "name": "pad_bias_m",
      "offset": 48,
+     "type": "f32",
+     "unit": "m"
+    },
+    {
+     "count": 1,
+     "name": "event_seq",
+     "offset": 52,
      "type": "u32",
      "unit": "1"
     },
     {
      "count": 1,
      "name": "peak_alt_m",
-     "offset": 52,
-     "type": "f32",
-     "unit": "m"
-    },
-    {
-     "count": 1,
-     "name": "event_alt_agl_m",
      "offset": 56,
      "type": "f32",
      "unit": "m"
     },
     {
      "count": 1,
-     "name": "event_vz_up_mps",
+     "name": "event_alt_agl_m",
      "offset": 60,
+     "type": "f32",
+     "unit": "m"
+    },
+    {
+     "count": 1,
+     "name": "event_vz_up_mps",
+     "offset": 64,
      "type": "f32",
      "unit": "m/s"
     },
     {
      "count": 1,
      "name": "profile_active",
-     "offset": 64,
+     "offset": 68,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
      "name": "profile_stored",
-     "offset": 65,
+     "offset": 69,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
      "name": "last_cmd",
-     "offset": 66,
+     "offset": 70,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
      "name": "last_result",
-     "offset": 67,
+     "offset": 71,
      "type": "u8",
      "unit": "1"
     },
@@ -5060,28 +4918,28 @@ const TABLE = {
      },
      "count": 1,
      "name": "flags",
-     "offset": 68,
+     "offset": 72,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
      "name": "event",
-     "offset": 69,
+     "offset": 73,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
      "name": "landing",
-     "offset": 70,
+     "offset": 74,
      "type": "u8",
      "unit": "1"
     },
     {
-     "count": 1,
+     "count": 5,
      "name": "pad1",
-     "offset": 71,
+     "offset": 75,
      "type": "u8",
      "unit": "1"
     }
@@ -5089,8 +4947,7 @@ const TABLE = {
    "id": 1056,
    "kind": "bus",
    "name": "trk_restart",
-   "size": 72,
-   "version": 7
+   "size": 80
   },
   {
    "fields": [
@@ -5130,8 +4987,7 @@ const TABLE = {
    "id": 1082,
    "kind": "bus",
    "name": "trk_unlock_answer",
-   "size": 8,
-   "version": 1
+   "size": 8
   },
   {
    "fields": [
@@ -5146,8 +5002,7 @@ const TABLE = {
    "id": 1041,
    "kind": "bus",
    "name": "trk_unlock_request",
-   "size": 4,
-   "version": 2
+   "size": 4
   },
   {
    "fields": [
@@ -5190,8 +5045,7 @@ const TABLE = {
    "id": 1069,
    "kind": "bus",
    "name": "usb_log_request",
-   "size": 8,
-   "version": 2
+   "size": 8
   },
   {
    "fields": [
@@ -5224,8 +5078,7 @@ const TABLE = {
    "id": 1089,
    "kind": "bus",
    "name": "usb_state",
-   "size": 8,
-   "version": 1
+   "size": 8
   },
   {
    "fields": [
@@ -5240,8 +5093,7 @@ const TABLE = {
    "id": 1070,
    "kind": "bus",
    "name": "usb_unlock_request",
-   "size": 4,
-   "version": 2
+   "size": 4
   },
   {
    "fields": [
@@ -5289,8 +5141,7 @@ const TABLE = {
    "id": 1038,
    "kind": "bus",
    "name": "valid_command",
-   "size": 8,
-   "version": 3
+   "size": 8
   }
  ],
  "link_frame": {
@@ -5321,7 +5172,7 @@ const TABLE = {
     },
     {
      "count": 1,
-     "name": "version",
+     "name": "pad0",
      "offset": 4,
      "type": "u8",
      "unit": "1"
@@ -5360,28 +5211,12 @@ const TABLE = {
    {
     "fields": [
      {
+      "const": 1312546987,
       "count": 1,
-      "name": "format_version",
+      "fingerprint": true,
+      "name": "fingerprint",
       "offset": 0,
-      "type": "u16",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "enum": {
-       "flight": 0,
-       "sim": 1
-      },
-      "name": "sim_bit",
-      "offset": 2,
-      "type": "u8",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "name": "header_flags",
-      "offset": 3,
-      "type": "u8",
+      "type": "u32",
       "unit": "1"
      },
      {
@@ -5392,23 +5227,41 @@ const TABLE = {
       "unit": "1"
      },
      {
-      "count": 32,
-      "name": "firmware_bytes",
+      "count": 1,
+      "enum": {
+       "flight": 0,
+       "sim": 1
+      },
+      "name": "sim_bit",
       "offset": 8,
       "type": "u8",
       "unit": "1"
      },
      {
       "count": 1,
+      "name": "header_flags",
+      "offset": 9,
+      "type": "u8",
+      "unit": "1"
+     },
+     {
+      "count": 32,
+      "name": "firmware_bytes",
+      "offset": 10,
+      "type": "u8",
+      "unit": "1"
+     },
+     {
+      "count": 1,
       "name": "next",
-      "offset": 40,
+      "offset": 42,
       "type": "u16",
       "unit": "1"
      },
      {
       "count": 1,
       "name": "last",
-      "offset": 42,
+      "offset": 44,
       "type": "u16",
       "unit": "1"
      },
@@ -5419,7 +5272,7 @@ const TABLE = {
        "carry": 2
       },
       "name": "kind",
-      "offset": 44,
+      "offset": 46,
       "type": "u8",
       "unit": "1"
      },
@@ -5429,76 +5282,67 @@ const TABLE = {
       },
       "count": 1,
       "name": "flags",
-      "offset": 45,
-      "type": "u8",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "name": "cmd",
-      "offset": 46,
-      "type": "u8",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "name": "pad0",
       "offset": 47,
       "type": "u8",
       "unit": "1"
      },
      {
       "count": 1,
-      "name": "code",
+      "name": "cmd",
       "offset": 48,
+      "type": "u8",
+      "unit": "1"
+     },
+     {
+      "count": 1,
+      "name": "pad0",
+      "offset": 49,
+      "type": "u8",
+      "unit": "1"
+     },
+     {
+      "count": 1,
+      "name": "code",
+      "offset": 50,
       "type": "u16",
       "unit": "1"
      },
      {
       "count": 1,
       "name": "pad1",
-      "offset": 50,
-      "type": "u8",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "name": "pad2",
-      "offset": 51,
-      "type": "u8",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "name": "log_format",
       "offset": 52,
       "type": "u8",
       "unit": "1"
      },
      {
       "count": 1,
-      "name": "boot_verdict",
+      "name": "pad2",
       "offset": 53,
       "type": "u8",
       "unit": "1"
      },
      {
       "count": 1,
-      "name": "pad3",
+      "name": "log_format",
       "offset": 54,
-      "type": "u16",
+      "type": "u8",
+      "unit": "1"
+     },
+     {
+      "count": 1,
+      "name": "boot_verdict",
+      "offset": 55,
+      "type": "u8",
       "unit": "1"
      }
     ],
     "name": "flight_header",
     "size": 56,
-    "type": 2,
-    "version": 6
+    "type": 2
    },
    {
     "name": "link_bulk",
-    "type": 4,
-    "version": 1
+    "type": 4
    },
    {
     "fields": [
@@ -5537,13 +5381,11 @@ const TABLE = {
     ],
     "name": "marker",
     "size": 4,
-    "type": 5,
-    "version": 2
+    "type": 5
    },
    {
     "name": "link_event",
-    "type": 6,
-    "version": 1
+    "type": 6
    },
    {
     "fields": [
@@ -5588,8 +5430,7 @@ const TABLE = {
     ],
     "name": "text_line",
     "size": 6,
-    "type": 7,
-    "version": 1
+    "type": 7
    },
    {
     "fields": [
@@ -5621,8 +5462,7 @@ const TABLE = {
     ],
     "name": "log_name",
     "size": 48,
-    "type": 11,
-    "version": 1
+    "type": 11
    },
    {
     "fields": [
@@ -5635,6 +5475,7 @@ const TABLE = {
      },
      {
       "count": 1,
+      "enum_ref": "pyro_continuity",
       "name": "cont_before",
       "offset": 1,
       "type": "u8",
@@ -5649,6 +5490,7 @@ const TABLE = {
      },
      {
       "count": 1,
+      "enum_ref": "pyro_continuity",
       "name": "cont_after",
       "offset": 3,
       "type": "u8",
@@ -5657,8 +5499,7 @@ const TABLE = {
     ],
     "name": "ematch_test",
     "size": 4,
-    "type": 12,
-    "version": 1
+    "type": 12
    },
    {
     "fields": [
@@ -5735,8 +5576,7 @@ const TABLE = {
     ],
     "name": "command_state",
     "size": 12,
-    "type": 14,
-    "version": 3
+    "type": 14
    },
    {
     "fields": [
@@ -5763,7 +5603,8 @@ const TABLE = {
      },
      {
       "bits": {
-       "first": 0
+       "first": 0,
+       "wake": 1
       },
       "count": 1,
       "name": "head_flags",
@@ -5787,7 +5628,7 @@ const TABLE = {
      },
      {
       "count": 1,
-      "name": "pad0",
+      "name": "prev_bytes",
       "offset": 14,
       "type": "u16",
       "unit": "1"
@@ -5795,8 +5636,7 @@ const TABLE = {
     ],
     "name": "sector_head",
     "size": 16,
-    "type": 16,
-    "version": 3
+    "type": 16
    },
    {
     "fields": [
@@ -5845,11 +5685,9 @@ const TABLE = {
     ],
     "name": "repeat_count",
     "size": 32,
-    "type": 18,
-    "version": 1
+    "type": 18
    }
-  ],
-  "version": 2
+  ]
  },
  "msg_max": 256,
  "topic_ids": {
@@ -5915,7 +5753,6 @@ const TABLE = {
   "lora_health": 1073,
   "lora_packet": 1281,
   "lora_uplink": 1284,
-  "low_battery_stop": 1057,
   "mag_sample": 259,
   "nav_correction": 514,
   "nav_state": 513,
@@ -5944,6 +5781,8 @@ const TABLE = {
   "trk_ble_status": 1295,
   "trk_ble_textlog": 1307,
   "trk_ble_textlog_write": 1306,
+  "trk_ble_unlock": 1311,
+  "trk_ble_unlock_write": 1310,
   "trk_ble_verdict": 1309,
   "trk_command_counter": 1053,
   "trk_command_outcome": 1039,
@@ -5968,19 +5807,12 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 88,
+     "const": 57515,
      "count": 1,
-     "name": "magic",
+     "fingerprint": true,
+     "name": "fingerprint",
      "offset": 0,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "const": 7,
-     "count": 1,
-     "name": "version",
-     "offset": 1,
-     "type": "u8",
+     "type": "u16",
      "unit": "1"
     },
     {
@@ -6019,15 +5851,20 @@ const TABLE = {
       "guide_stale": 0,
       "ready_to_arm": 14,
       "retrieval_latch": 9,
-      "retrieval_step_b0": 11,
-      "retrieval_step_b1": 12,
-      "retrieval_step_b2": 13,
       "sim": 6,
       "warm_restart": 4
      },
      "count": 1,
      "name": "flags",
      "offset": 6,
+     "parts": {
+      "retrieval_step": {
+       "count": 1,
+       "enum_ref": "retrieval_step",
+       "lsb": 11,
+       "width": 3
+      }
+     },
      "type": "u16",
      "unit": "1"
     },
@@ -6088,6 +5925,12 @@ const TABLE = {
      "unit": "dV"
     },
     {
+     "bits": {
+      "ch1": 0,
+      "ch2": 1,
+      "ch3": 2,
+      "ch4": 3
+     },
      "count": 1,
      "name": "pyro_fired",
      "offset": 33,
@@ -6098,10 +5941,24 @@ const TABLE = {
      "count": 1,
      "name": "pyro_cont",
      "offset": 34,
+     "parts": {
+      "ch": {
+       "count": 4,
+       "enum_ref": "pyro_continuity",
+       "lsb": 0,
+       "width": 2
+      }
+     },
      "type": "u8",
      "unit": "1"
     },
     {
+     "bits": {
+      "ch1": 0,
+      "ch2": 1,
+      "ch3": 2,
+      "ch4": 3
+     },
      "count": 1,
      "name": "pyro_locked",
      "offset": 35,
@@ -6167,24 +6024,7 @@ const TABLE = {
     },
     {
      "count": 1,
-     "enum": {
-      "bad_signature": 4,
-      "busy": 12,
-      "moving": 14,
-      "no_beeper": 16,
-      "no_sim": 18,
-      "nogo": 5,
-      "none": 0,
-      "not_applied": 13,
-      "replay": 3,
-      "sim_rule": 7,
-      "unknown_option": 17,
-      "warn_not_acked": 6,
-      "worked": 1,
-      "worked_not_logged": 19,
-      "wrong_path": 15,
-      "wrong_phase": 2
-     },
+     "enum_ref": "cmd_result",
      "name": "cmd_result",
      "offset": 43,
      "type": "u8",
@@ -6262,25 +6102,17 @@ const TABLE = {
    "id": 1281,
    "kind": "wire",
    "name": "lora_packet",
-   "size": 64,
-   "version": 7
+   "size": 64
   },
   {
    "fields": [
     {
-     "const": 89,
+     "const": 57515,
      "count": 1,
-     "name": "magic",
+     "fingerprint": true,
+     "name": "fingerprint",
      "offset": 0,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "const": 3,
-     "count": 1,
-     "name": "version",
-     "offset": 1,
-     "type": "u8",
+     "type": "u16",
      "unit": "1"
     },
     {
@@ -6337,8 +6169,7 @@ const TABLE = {
    "id": 1284,
    "kind": "wire",
    "name": "lora_uplink",
-   "size": 18,
-   "version": 3
+   "size": 18
   },
   {
    "fields": [
@@ -6348,14 +6179,6 @@ const TABLE = {
      "name": "magic",
      "offset": 0,
      "type": "u16",
-     "unit": "1"
-    },
-    {
-     "const": 2,
-     "count": 1,
-     "name": "version",
-     "offset": 2,
-     "type": "u8",
      "unit": "1"
     },
     {
@@ -6370,21 +6193,37 @@ const TABLE = {
       "state": 2
      },
      "name": "event",
-     "offset": 3,
+     "offset": 2,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
-     "name": "seq",
+     "name": "pad0",
+     "offset": 3,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "const": 1312546987,
+     "count": 1,
+     "fingerprint": true,
+     "name": "fingerprint",
      "offset": 4,
      "type": "u32",
      "unit": "1"
     },
     {
      "count": 1,
-     "name": "log_id",
+     "name": "seq",
      "offset": 8,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "log_id",
+     "offset": 12,
      "type": "u32",
      "unit": "1"
     },
@@ -6392,28 +6231,22 @@ const TABLE = {
      "count": 1,
      "enum_ref": "state",
      "name": "state",
-     "offset": 12,
+     "offset": 16,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
-     "enum": {
-      "ble_on": 3,
-      "find_received": 2,
-      "latched": 1,
-      "none": 0,
-      "unlock_pending": 4
-     },
+     "enum_ref": "retrieval_step",
      "name": "retrieval_step",
-     "offset": 13,
+     "offset": 17,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
      "name": "fired",
-     "offset": 14,
+     "offset": 18,
      "type": "u8",
      "unit": "1"
     },
@@ -6424,14 +6257,14 @@ const TABLE = {
      },
      "count": 1,
      "name": "flags",
-     "offset": 15,
+     "offset": 19,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
      "name": "crc32",
-     "offset": 16,
+     "offset": 20,
      "type": "u32",
      "unit": "1"
     }
@@ -6439,8 +6272,7 @@ const TABLE = {
    "id": 1285,
    "kind": "wire",
    "name": "restart_record",
-   "size": 20,
-   "version": 2
+   "size": 24
   },
   {
    "fields": [
@@ -6453,23 +6285,22 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 2,
      "count": 1,
-     "name": "version",
+     "name": "cmd",
      "offset": 1,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
-     "name": "cmd",
+     "name": "tap",
      "offset": 2,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
-     "name": "tap",
+     "name": "pad0",
      "offset": 3,
      "type": "u8",
      "unit": "1"
@@ -6485,8 +6316,7 @@ const TABLE = {
    "id": 1288,
    "kind": "wire",
    "name": "gs_command_request",
-   "size": 6,
-   "version": 2
+   "size": 6
   },
   {
    "fields": [
@@ -6591,8 +6421,7 @@ const TABLE = {
    "id": 1289,
    "kind": "wire",
    "name": "gs_command_report",
-   "size": 16,
-   "version": 2
+   "size": 16
   },
   {
    "fields": [
@@ -6692,8 +6521,7 @@ const TABLE = {
    "id": 1290,
    "kind": "wire",
    "name": "gs_last_packet",
-   "size": 96,
-   "version": 1
+   "size": 96
   },
   {
    "fields": [
@@ -6706,25 +6534,10 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1,
-     "count": 1,
-     "name": "version",
+     "count": 7,
+     "name": "pad0",
      "offset": 1,
      "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 1,
-     "name": "pad0",
-     "offset": 2,
-     "type": "u16",
-     "unit": "1"
-    },
-    {
-     "count": 1,
-     "name": "pad1",
-     "offset": 4,
-     "type": "u32",
      "unit": "1"
     },
     {
@@ -6738,8 +6551,7 @@ const TABLE = {
    "id": 1291,
    "kind": "wire",
    "name": "gs_phone_time",
-   "size": 16,
-   "version": 1
+   "size": 16
   },
   {
    "fields": [
@@ -6752,9 +6564,8 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1,
      "count": 1,
-     "name": "version",
+     "name": "pad0",
      "offset": 1,
      "type": "u8",
      "unit": "1"
@@ -6784,8 +6595,7 @@ const TABLE = {
    "id": 1292,
    "kind": "wire",
    "name": "gs_phone_location",
-   "size": 12,
-   "version": 1
+   "size": 12
   },
   {
    "fields": [
@@ -6794,14 +6604,6 @@ const TABLE = {
      "count": 1,
      "name": "magic",
      "offset": 0,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "const": 3,
-     "count": 1,
-     "name": "version",
-     "offset": 1,
      "type": "u8",
      "unit": "1"
     },
@@ -6816,7 +6618,7 @@ const TABLE = {
       "stop": 3
      },
      "name": "op",
-     "offset": 2,
+     "offset": 1,
      "type": "u8",
      "unit": "1"
     },
@@ -6826,6 +6628,13 @@ const TABLE = {
      },
      "count": 1,
      "name": "flags",
+     "offset": 2,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad0",
      "offset": 3,
      "type": "u8",
      "unit": "1"
@@ -6848,8 +6657,7 @@ const TABLE = {
    "id": 1293,
    "kind": "wire",
    "name": "trk_ble_command",
-   "size": 12,
-   "version": 3
+   "size": 12
   },
   {
    "fields": [
@@ -6862,18 +6670,10 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 5,
-     "count": 1,
-     "name": "version",
-     "offset": 1,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
      "count": 1,
      "enum_ref": "state",
      "name": "state",
-     "offset": 2,
+     "offset": 1,
      "type": "u8",
      "unit": "1"
     },
@@ -6885,7 +6685,7 @@ const TABLE = {
       "off": 0
      },
      "name": "radio",
-     "offset": 3,
+     "offset": 2,
      "type": "u8",
      "unit": "1"
     },
@@ -6899,7 +6699,7 @@ const TABLE = {
      },
      "count": 1,
      "name": "flags",
-     "offset": 4,
+     "offset": 3,
      "type": "u8",
      "unit": "1"
     },
@@ -6908,26 +6708,25 @@ const TABLE = {
       "cant_write": 2,
       "erasing": 3,
       "flash_fault": 1,
-      "open": 0,
-      "stopped": 4
+      "open": 0
      },
      "count": 1,
      "name": "room",
-     "offset": 5,
+     "offset": 4,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
      "name": "logs",
-     "offset": 6,
+     "offset": 5,
      "type": "u8",
      "unit": "1"
     },
     {
-     "count": 1,
+     "count": 2,
      "name": "pad0",
-     "offset": 7,
+     "offset": 6,
      "type": "u8",
      "unit": "1"
     },
@@ -6986,8 +6785,7 @@ const TABLE = {
       "flight": 2,
       "gps_time": 1,
       "open": 0,
-      "other_format": 4,
-      "unknown_format": 5
+      "other_format": 4
      },
      "count": 8,
      "name": "log_flags",
@@ -7001,19 +6799,34 @@ const TABLE = {
      "offset": 152,
      "type": "u8",
      "unit": "1"
+    },
+    {
+     "const": 1312546987,
+     "count": 1,
+     "fingerprint": true,
+     "name": "fingerprint",
+     "offset": 160,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad1",
+     "offset": 164,
+     "type": "u32",
+     "unit": "1"
     }
    ],
    "id": 1295,
    "kind": "wire",
    "name": "trk_ble_status",
-   "size": 160,
-   "version": 5
+   "size": 168
   },
   {
    "fields": [
     {
      "count": 1,
-     "name": "catalogue_version",
+     "name": "fingerprint",
      "offset": 0,
      "type": "u32",
      "unit": "1"
@@ -7072,8 +6885,7 @@ const TABLE = {
    "id": 1296,
    "kind": "wire",
    "name": "link_hello",
-   "size": 32,
-   "version": 1
+   "size": 32
   },
   {
    "fields": [
@@ -7102,8 +6914,7 @@ const TABLE = {
    "id": 1297,
    "kind": "wire",
    "name": "link_ping",
-   "size": 16,
-   "version": 1
+   "size": 16
   },
   {
    "fields": [
@@ -7146,8 +6957,7 @@ const TABLE = {
    "id": 1298,
    "kind": "wire",
    "name": "link_pong",
-   "size": 32,
-   "version": 1
+   "size": 32
   },
   {
    "fields": [
@@ -7162,8 +6972,7 @@ const TABLE = {
    "id": 1299,
    "kind": "wire",
    "name": "link_baud_change",
-   "size": 4,
-   "version": 1
+   "size": 4
   },
   {
    "fields": [
@@ -7174,28 +6983,12 @@ const TABLE = {
      "offset": 0,
      "type": "u8",
      "unit": "1"
-    },
-    {
-     "const": 1,
-     "count": 1,
-     "name": "version",
-     "offset": 1,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 1,
-     "name": "pad0",
-     "offset": 2,
-     "type": "u16",
-     "unit": "1"
     }
    ],
    "id": 1300,
    "kind": "wire",
    "name": "gs_forget_others",
-   "size": 4,
-   "version": 1
+   "size": 1
   },
   {
    "fields": [
@@ -7241,8 +7034,7 @@ const TABLE = {
    "id": 1302,
    "kind": "wire",
    "name": "link_log_block_ack",
-   "size": 12,
-   "version": 1
+   "size": 12
   },
   {
    "fields": [
@@ -7255,24 +7047,26 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 3,
      "count": 1,
-     "name": "version",
+     "enum_ref": "profile_guide",
+     "name": "guide",
      "offset": 1,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
-     "enum_ref": "profile_guide",
-     "name": "guide",
+     "name": "start_preset",
      "offset": 2,
      "type": "u8",
      "unit": "1"
     },
     {
+     "bits": {
+      "raw_accel_log": 0
+     },
      "count": 1,
-     "name": "start_preset",
+     "name": "options",
      "offset": 3,
      "type": "u8",
      "unit": "1"
@@ -7285,18 +7079,15 @@ const TABLE = {
      "unit": "s"
     },
     {
-     "bits": {
-      "raw_accel_log": 0
-     },
      "count": 1,
-     "name": "options",
+     "name": "presets",
      "offset": 6,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
-     "name": "presets",
+     "name": "pad0",
      "offset": 7,
      "type": "u8",
      "unit": "1"
@@ -7356,13 +7147,21 @@ const TABLE = {
      "offset": 84,
      "type": "u8",
      "unit": "1"
+    },
+    {
+     "const": 1312546987,
+     "count": 1,
+     "fingerprint": true,
+     "name": "fingerprint",
+     "offset": 132,
+     "type": "u32",
+     "unit": "1"
     }
    ],
    "id": 1303,
    "kind": "wire",
    "name": "trk_profile",
-   "size": 132,
-   "version": 3
+   "size": 136
   },
   {
    "fields": [
@@ -7375,18 +7174,10 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 2,
-     "count": 1,
-     "name": "version",
+     "count": 3,
+     "name": "pad0",
      "offset": 1,
      "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 1,
-     "name": "pad0",
-     "offset": 2,
-     "type": "u16",
      "unit": "1"
     },
     {
@@ -7397,7 +7188,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "count": 132,
+     "count": 136,
      "name": "record",
      "offset": 8,
      "type": "u8",
@@ -7407,8 +7198,7 @@ const TABLE = {
    "id": 1304,
    "kind": "wire",
    "name": "trk_ble_profile_write",
-   "size": 140,
-   "version": 2
+   "size": 144
   },
   {
    "fields": [
@@ -7421,21 +7211,13 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 2,
-     "count": 1,
-     "name": "version",
-     "offset": 1,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
      "bits": {
       "default_in_use": 0,
       "judged": 1
      },
      "count": 1,
      "name": "flags",
-     "offset": 2,
+     "offset": 1,
      "type": "u8",
      "unit": "1"
     },
@@ -7443,6 +7225,13 @@ const TABLE = {
      "count": 1,
      "enum_ref": "profile_write_result",
      "name": "result",
+     "offset": 2,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad0",
      "offset": 3,
      "type": "u8",
      "unit": "1"
@@ -7455,7 +7244,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "count": 132,
+     "count": 136,
      "name": "record",
      "offset": 8,
      "type": "u8",
@@ -7465,8 +7254,7 @@ const TABLE = {
    "id": 1305,
    "kind": "wire",
    "name": "trk_ble_profile",
-   "size": 140,
-   "version": 2
+   "size": 144
   },
   {
    "fields": [
@@ -7479,21 +7267,13 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1,
-     "count": 1,
-     "name": "version",
-     "offset": 1,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
      "count": 1,
      "enum": {
       "bench": 0,
       "flight": 1
      },
      "name": "path",
-     "offset": 2,
+     "offset": 1,
      "type": "u8",
      "unit": "1"
     },
@@ -7506,7 +7286,7 @@ const TABLE = {
       "warn": 1
      },
      "name": "level",
-     "offset": 3,
+     "offset": 2,
      "type": "u8",
      "unit": "1"
     },
@@ -7516,42 +7296,28 @@ const TABLE = {
      },
      "count": 1,
      "name": "flags",
-     "offset": 4,
+     "offset": 3,
      "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 1,
-     "name": "pad0",
-     "offset": 5,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 1,
-     "name": "pad1",
-     "offset": 6,
-     "type": "u16",
      "unit": "1"
     },
     {
      "count": 1,
      "name": "write_id",
-     "offset": 8,
+     "offset": 4,
      "type": "u32",
      "unit": "1"
     },
     {
      "count": 1,
      "name": "budget_rate",
-     "offset": 12,
+     "offset": 8,
      "type": "u32",
      "unit": "1"
     },
     {
      "count": 1,
      "name": "budget_burst",
-     "offset": 16,
+     "offset": 12,
      "type": "u32",
      "unit": "1"
     }
@@ -7559,8 +7325,7 @@ const TABLE = {
    "id": 1306,
    "kind": "wire",
    "name": "trk_ble_textlog_write",
-   "size": 20,
-   "version": 1
+   "size": 16
   },
   {
    "fields": [
@@ -7573,21 +7338,13 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1,
-     "count": 1,
-     "name": "version",
-     "offset": 1,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
      "bits": {
       "judged": 1,
       "locked": 0
      },
      "count": 1,
      "name": "flags",
-     "offset": 2,
+     "offset": 1,
      "type": "u8",
      "unit": "1"
     },
@@ -7595,6 +7352,13 @@ const TABLE = {
      "count": 1,
      "enum_ref": "textlog_write_result",
      "name": "result",
+     "offset": 2,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad0",
      "offset": 3,
      "type": "u8",
      "unit": "1"
@@ -7644,8 +7408,7 @@ const TABLE = {
    "id": 1307,
    "kind": "wire",
    "name": "trk_ble_textlog",
-   "size": 28,
-   "version": 1
+   "size": 28
   },
   {
    "fields": [
@@ -7658,25 +7421,17 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 2,
      "count": 1,
-     "name": "version",
+     "enum_ref": "log_verdict",
+     "name": "verdict",
      "offset": 1,
      "type": "u8",
      "unit": "1"
     },
     {
-     "count": 1,
+     "count": 2,
      "name": "pad0",
      "offset": 2,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 1,
-     "enum_ref": "log_verdict",
-     "name": "verdict",
-     "offset": 3,
      "type": "u8",
      "unit": "1"
     },
@@ -7716,8 +7471,39 @@ const TABLE = {
    "id": 1309,
    "kind": "wire",
    "name": "trk_ble_verdict",
-   "size": 16,
-   "version": 2
+   "size": 16
+  },
+  {
+   "fields": [
+    {
+     "const": 1,
+     "count": 1,
+     "name": "unlock",
+     "offset": 0,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 1310,
+   "kind": "wire",
+   "name": "trk_ble_unlock_write",
+   "size": 1
+  },
+  {
+   "fields": [
+    {
+     "count": 1,
+     "enum_ref": "cmd_result",
+     "name": "result",
+     "offset": 0,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 1311,
+   "kind": "wire",
+   "name": "trk_ble_unlock",
+   "size": 1
   },
   {
    "fields": [
@@ -7771,13 +7557,21 @@ const TABLE = {
      "offset": 8,
      "type": "u8",
      "unit": "1"
+    },
+    {
+     "const": 1312546987,
+     "count": 1,
+     "fingerprint": true,
+     "name": "fingerprint",
+     "offset": 24,
+     "type": "u32",
+     "unit": "1"
     }
    ],
    "id": 1308,
    "kind": "wire",
    "name": "gs_build",
-   "size": 24,
-   "version": 1
+   "size": 28
   }
  ]
 };
@@ -7839,11 +7633,14 @@ function decodeLayout(lay, bytes) {
   return out;
 }
 
+// A padding field (padN, proto/CONVENTIONS.md, Alignment) the caller leaves out is sent as zero.
+const PAD = /^pad\d+$/;
 function encodeLayout(lay, values) {
   const buf = new Uint8Array(lay.size);
   const dv = new DataView(buf.buffer);
   for (const f of lay.fields) {
-    const v = ("const" in f) ? f.const : values[f.name];
+    let v = ("const" in f) ? f.const : values[f.name];
+    if (v === undefined && PAD.test(f.name)) v = f.count > 1 ? new Array(f.count).fill(0) : 0;
     if (v === undefined) throw new Error(lay.name + "." + f.name + ": missing value");
     if (f.count > 1) {
       for (let i = 0; i < f.count; i++) set(dv, f.type, f.offset + i * SIZES[f.type], v[i]);
@@ -7854,9 +7651,9 @@ function encodeLayout(lay, values) {
   return buf;
 }
 
-function layoutOf(name, version) {
-  const lay = TABLE.layouts.find((l) => l.name === name && l.version === version);
-  if (!lay) throw new DecodeError(name + " v" + version + ": no layout");
+function layoutOf(name) {
+  const lay = TABLE.layouts.find((l) => l.name === name);
+  if (!lay) throw new DecodeError(name + ": no layout");
   return lay;
 }
 
@@ -7868,8 +7665,8 @@ function wireOf(name) {
 function isFrame(name) { return (TABLE.frame || []).some((l) => l.name === name); }
 
 // Bus payloads (no header).
-function decode(name, version, bytes) { return decodeLayout(layoutOf(name, version), bytes); }
-function encode(name, values) { return encodeLayout(layoutOf(name, TABLE.current[name]), values); }
+function decode(name, bytes) { return decodeLayout(layoutOf(name), bytes); }
+function encode(name, values) { return encodeLayout(layoutOf(name), values); }
 
 // Header + payload, as published on the bus: {name, header, payload}.
 function decodeMsg(bytes) {
@@ -7879,13 +7676,12 @@ function decodeMsg(bytes) {
   const name = Object.keys(TABLE.topic_ids).find((k) => TABLE.topic_ids[k] === header.topic);
   if (name === undefined) throw new DecodeError("unknown topic id " + header.topic);
   const rest = new DataView(dv.buffer, dv.byteOffset + TABLE.header.size, dv.byteLength - TABLE.header.size);
-  return { name, header, payload: decode(name, header.version, rest) };
+  return { name, header, payload: decode(name, rest) };
 }
 
-// Wire packets: fixed-size (e.g. lora_packet) or, by name, a variable frame (below). Const fields (magic, version) are checked, so a
-// packet of another format version is reported, never misparsed. A const that fits in
-// the buffer is checked before the size, so a shorter older packet is a version or magic
-// mismatch rather than only a length error.
+// Wire packets: fixed-size (e.g. lora_packet) or, by name, a variable frame (below). Const fields are checked, so
+// a packet this page does not know is reported, never misparsed. A const that fits in the buffer is checked
+// before the size, so a shorter packet is a const mismatch rather than only a length error.
 function decodeWire(name, bytes) {
   if (isFrame(name)) return decodeFrame(name, bytes);
   const lay = wireOf(name);
@@ -7894,7 +7690,7 @@ function decodeWire(name, bytes) {
     if (!("const" in f) || dv.byteLength < f.offset + SIZES[f.type]) continue;
     const got = get(dv, f.type, f.offset);
     if (got !== f.const) {
-      throw new DecodeError(name + ": " + f.name + " is " + got + ", this page expects " + f.const);
+      throw new DecodeError(name + ": " + f.name + " is " + got + ", this page expects " + f.const + (f.fingerprint ? ": another protocol" : ""));
     }
   }
   const out = decodeLayout(lay, bytes);
@@ -7961,17 +7757,18 @@ const LOG_HEAD = { name: "log_record", size: TABLE.log.head.size, fields: TABLE.
 const LOG_SYNC = LOG_HEAD.fields.find((f) => f.name === "sync");
 const LOG_LEN = LOG_HEAD.fields.find((f) => f.name === "len");
 // The layout of one record's payload: {name, layout} with layout undefined when this table has none
-// for that type and version (a TBD payload, a newer version, or an unknown type).
-function logLayout(type, version) {
+// for that type (a TBD payload or an unknown type).
+function logLayout(type) {
   const only = TABLE.log.types.find((t) => t.type === type);
-  if (only) return { name: only.name, layout: only.fields && only.version === version ? { name: only.name, size: only.size, fields: only.fields } : undefined };
+  if (only) return { name: only.name, layout: only.fields ? { name: only.name, size: only.size, fields: only.fields } : undefined };
   const name = Object.keys(TABLE.topic_ids).find((k) => TABLE.topic_ids[k] === type);
-  return { name, layout: name === undefined ? undefined : TABLE.layouts.find((l) => l.name === name && l.version === version) };
+  return { name, layout: name === undefined ? undefined : TABLE.layouts.find((l) => l.name === name) };
 }
-// Every record in a log file whose CRC holds: [{offset, type, name, version, flags, t_us, payload,
+// Every record in a log file whose CRC holds: [{offset, type, name, flags, t_us, payload,
 // values}] and the bytes skipped while resyncing. t_us is the record's board time, a BigInt. values
 // is the decoded payload when the table has its layout, else null; bytes after a layout's fixed
-// part (a text line's text) stay in payload for the caller.
+// part (a text line's text) stay in payload for the caller. DecodeError when a flight header names another
+// protocol: this page does not read that log's records.
 function decodeLog(bytes) {
   const buf = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes.buffer || bytes, bytes.byteOffset || 0, bytes.byteLength);
   const dv = view(buf), hs = LOG_HEAD.size, records = [];
@@ -7981,25 +7778,30 @@ function decodeLog(bytes) {
     if (get(dv, LOG_SYNC.type, i + LOG_SYNC.offset) !== LOG_SYNC.const || len > TABLE.log.max_payload || end + 4 > buf.length ||
         crc32(buf.subarray(i, end)) !== dv.getUint32(end, true)) { i++; skipped++; continue; }
     const head = decodeLayout(LOG_HEAD, buf.subarray(i, i + hs));
-    const payload = buf.subarray(i + hs, end), found = logLayout(head.type, head.version);
+    const payload = buf.subarray(i + hs, end), found = logLayout(head.type);
+    if (found.name === "flight_header" && payload.length >= 4 && view(payload).getUint32(0, true) !== TABLE.fingerprint) {
+      throw new DecodeError("log at " + i + " was written under protocol 0x" + view(payload).getUint32(0, true).toString(16) +
+        "; this page reads 0x" + TABLE.fingerprint.toString(16));
+    }
     let values = null;
     if (found.layout && payload.length >= found.layout.size) values = decodeLayout(found.layout, payload.subarray(0, found.layout.size));
-    records.push({ offset: i, type: head.type, name: found.name, version: head.version, flags: head.flags, t_us: head.t_us, payload, values });
+    records.push({ offset: i, type: head.type, name: found.name, flags: head.flags, t_us: head.t_us, payload, values });
     i = end + 4;
   }
   return { records, skipped: skipped + buf.length - i };
 }
-// One record's bytes. r: {name, version?, flags?, t_us, values, tail?}; tail is the bytes after the
-// layout's fixed part.
+// One record's bytes. r: {name, flags?, t_us, values, tail?}; tail is the bytes after the layout's fixed part.
+// Reserved head fields are 0.
 function encodeLogRecord(r) {
   const only = TABLE.log.types.find((t) => t.name === r.name);
   const type = only ? only.type : TABLE.topic_ids[r.name];
-  const version = r.version !== undefined ? r.version : only ? only.version : TABLE.current[r.name];
-  const found = logLayout(type, version);
-  if (!found.layout) throw new Error("log record " + r.name + " v" + version + ": no layout");
+  const found = logLayout(type);
+  if (!found.layout) throw new Error("log record " + r.name + ": no layout");
   const fixed = encodeLayout(found.layout, r.values), tail = r.tail || new Uint8Array(0), hs = LOG_HEAD.size;
   const out = new Uint8Array(hs + fixed.length + tail.length + 4);
-  out.set(encodeLayout(LOG_HEAD, { type, version, flags: r.flags || 0, len: fixed.length + tail.length, t_us: r.t_us }), 0);
+  const head = { type, flags: r.flags || 0, len: fixed.length + tail.length, t_us: r.t_us };
+  for (const f of LOG_HEAD.fields) if (!(f.name in head) && !("const" in f)) head[f.name] = 0;
+  out.set(encodeLayout(LOG_HEAD, head), 0);
   out.set(fixed, hs); out.set(tail, hs + fixed.length);
   new DataView(out.buffer).setUint32(out.length - 4, crc32(out.subarray(0, out.length - 4)), true);
   return out;
@@ -8063,6 +7865,9 @@ function decodeLinkFrame(enc) {
   return { type: raw[0], seq: dv.getUint16(LF.type_bytes, true), payload: raw.slice(LINK_HEAD, n) };
 }
 
+// One packed part's code from its field's value (f.parts[name], proto/SCHEMA.md, Packed parts); i is the index of
+// a part with a count. enumName(part, code) names it.
+function partValue(part, v, i) { return (Number(v) >> (part.lsb + (i || 0) * part.width)) & ((1 << part.width) - 1); }
 // Names of the set bits / the enum name of a field value, for display.
 function bitNames(f, v) { return Object.keys(f.bits || {}).filter((k) => (Number(v) >> f.bits[k]) & 1); }
 // A field's enum values: its own map, or the named enum it references (f.enum_ref, TABLE.enums).
@@ -8075,6 +7880,6 @@ function enumAttr(enumName_, attr, code) {
 }
 function fieldOf(name, field) { return wireOf(name).fields.find((x) => x.name === field); }
 
-const HTG4Msg = { TABLE, DecodeError, decode, encode, decodeMsg, decodeWire, encodeWire, decodeFrame, encodeFrame, decodeLayout, encodeLayout, crc32, crc16, encodeLinkFrame, decodeLinkFrame, decodeLog, encodeLogRecord, bitNames, enumOf, enumName, enumAttr, fieldOf };
+const HTG4Msg = { TABLE, DecodeError, decode, encode, decodeMsg, decodeWire, encodeWire, decodeFrame, encodeFrame, decodeLayout, encodeLayout, crc32, crc16, encodeLinkFrame, decodeLinkFrame, decodeLog, encodeLogRecord, bitNames, enumOf, enumName, enumAttr, fieldOf, partValue };
 if (typeof module !== "undefined" && module.exports) module.exports = HTG4Msg;
 if (typeof globalThis !== "undefined") globalThis.HTG4Msg = HTG4Msg;

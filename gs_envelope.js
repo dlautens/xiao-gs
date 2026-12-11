@@ -9,19 +9,11 @@
  * Browser: globalThis.GsEnvelope; Node: module.exports. */
 (function () {
   "use strict";
-  const MAGIC = 0x47;
-  const TYPE_RAW_LORA = 6;
   const TYPE_RAW_LORA_V2 = 2; // the type 2 envelope, age in centiseconds: older ground station firmware (#327)
-  const TYPE_COMMAND = 3;
-  const TYPE_LAST = 4;
-  const TYPE_BUILD = 5;
-  const HEADER = 4;
   const AGE_NONE = 0xffff;
   const CS_PER_S = 100;
   const DS_PER_S = 10;
   const NEXT_UNKNOWN = 0xffff;
-  // A packet that announces no next one (next_tx_ds unknown) is stale after two pad periods of 5 s.
-  const STALE_AFTER_S = 10;
 
   function viewOf(buf) {
     if (buf instanceof DataView) return buf;
@@ -35,24 +27,34 @@
   function sizeOf(Msg, name) {
     return Msg.TABLE.wire.find(function (l) { return l.name === name; }).size;
   }
+  // The header every down layout starts with (magic, type, len): gs_envelope's head in the generated table.
+  function headOf(Msg) {
+    const h = Msg.TABLE.frame.find(function (f) { return f.name === "gs_envelope"; }).head;
+    return { name: "gs_envelope head", size: h.size, fields: h.fields };
+  }
+  // A down layout's envelope type: the const of its type field.
+  function typeOf(Msg, name) {
+    const fields = name === "gs_envelope" ? headOf(Msg).fields : Msg.TABLE.wire.find(function (l) { return l.name === name; }).fields;
+    return fields.find(function (f) { return f.name === "type"; }).const;
+  }
 
   // One down notify or read. Msg is the generated codec. A type this page does not know is skipped.
   function parse(buf, Msg) {
     const dv = viewOf(buf);
-    if (dv.byteLength < HEADER) return { err: "short envelope (" + dv.byteLength + " B)" };
-    const magic = dv.getUint8(0);
-    const type = dv.getUint8(1);
-    const len = dv.getUint16(2, true);
-    if (magic !== MAGIC) return { err: "bad envelope magic 0x" + magic.toString(16) };
-    if (HEADER + len > dv.byteLength) return { err: "truncated envelope, len " + len };
-    if (type === TYPE_COMMAND) return parseCommand(Msg, dv, len);
-    if (type === TYPE_LAST) return parseLast(Msg, dv);
-    if (type === TYPE_BUILD) return parseBuild(Msg, dv);
-    if (type === TYPE_RAW_LORA_V2) return { err: "packet envelope type 2 (ground station firmware is older than this page)" };
-    if (type !== TYPE_RAW_LORA) return { err: "envelope type " + type + " not handled", skip: true };
+    const head = headOf(Msg);
+    if (dv.byteLength < head.size) return { err: "short envelope (" + dv.byteLength + " B)" };
+    const h = Msg.decodeLayout(head, bytesOf(dv, 0, head.size));
+    const magic = head.fields.find(function (f) { return f.name === "magic"; }).const;
+    if (h.magic !== magic) return { err: "bad envelope magic 0x" + h.magic.toString(16) };
+    if (head.size + h.len > dv.byteLength) return { err: "truncated envelope, len " + h.len };
+    if (h.type === typeOf(Msg, "gs_command_report")) return parseCommand(Msg, dv, h.len);
+    if (h.type === typeOf(Msg, "gs_last_packet")) return parseLast(Msg, dv);
+    if (h.type === typeOf(Msg, "gs_build")) return parseBuild(Msg, dv);
+    if (h.type === TYPE_RAW_LORA_V2) return { err: "packet envelope type 2 (ground station firmware is older than this page)" };
+    if (h.type !== typeOf(Msg, "gs_envelope")) return { err: "envelope type " + h.type + " not handled", skip: true };
     let m;
     try {
-      m = Msg.decodeWire("gs_envelope", bytesOf(dv, 0, HEADER + len));
+      m = Msg.decodeWire("gs_envelope", bytesOf(dv, 0, head.size + h.len));
     } catch (e) {
       return { err: "gs_envelope: " + String(e.message || e) };
     }
@@ -102,11 +104,11 @@
     } };
   }
 
-  // Type 5: the ground station's firmware version and build ID, sent once when this page subscribes
-  // (proto/gs_build.yaml).
+  // Type 5: the ground station's firmware version, build ID and protocol fingerprint, sent once when this page
+  // subscribes (proto/gs_build.yaml). One this page can't read is a ground station on another protocol: foreign.
   function parseBuild(Msg, dv) {
     const d = decodePrefix(Msg, "gs_build", dv);
-    if (d.err) return { err: d.err };
+    if (d.err) return { err: "ground station on another protocol (" + d.err + ")", foreign: true };
     const m = d.msg;
     const text = String.fromCharCode.apply(null, Array.from(m.build_id).filter(function (c) { return c !== 0; }));
     return { build: { version: m.fw_major + "." + m.fw_minor + "." + m.fw_patch, id: text } };
@@ -132,7 +134,7 @@
   }
 
   // Every field of a layout, from the values given and 0 for the rest (the reserved bytes and any
-  // field this message leaves at 0). The constant magic and version come from the format file.
+  // field this message leaves at 0). The constant magic comes from the format file.
   function encodeUp(Msg, name, values) {
     const layout = Msg.TABLE.wire.find(function (l) { return l.name === name; });
     const all = {};
@@ -182,31 +184,28 @@
     });
   }
 
-  // While connected, the page sends the phone's location every few seconds (WEB.md, Location). It
-  // sends a browser fix only while it is recent, so a phone that lost its fix sends nothing and the
-  // ground station shows "no phone fix" once its own freshness limit passes.
-  const LOCATION_EVERY_MS = 5000;
-  const LOCATION_FRESH_MS = 30000;
+  // While connected, the page sends each new browser fix once, and the latest one again on each connect (WEB.md,
+  // Location), so the time since the ground station heard it is about the fix's age.
   function PhoneFix() {
-    this.fix = null; // { coords, atMs } from the browser
-    this.sentMs = null;
+    this.coords = null; // the browser's latest fix
+    this.sent = false;
   }
   PhoneFix.prototype.update = function (position) {
-    this.fix = { coords: position.coords, atMs: position.timestamp };
+    this.coords = position.coords;
+    this.sent = false;
   };
   // True when a location should be written now.
-  PhoneFix.prototype.due = function (nowMs) {
-    if (!this.fix || nowMs - this.fix.atMs > LOCATION_FRESH_MS) return false;
-    return this.sentMs === null || nowMs - this.sentMs >= LOCATION_EVERY_MS;
+  PhoneFix.prototype.due = function () {
+    return !!this.coords && !this.sent;
   };
-  PhoneFix.prototype.take = function (nowMs) {
-    this.sentMs = nowMs;
-    return this.fix.coords;
+  PhoneFix.prototype.take = function () {
+    this.sent = true;
+    return this.coords;
   };
-  PhoneFix.prototype.reset = function () { this.sentMs = null; };
+  PhoneFix.prototype.reset = function () { this.sent = false; };
 
   // The one connection to the ground station (WEB.md, Outputs): the down notifications, the up writes
-  // one at a time, the phone's time on each connect and its location every few seconds while connected.
+  // one at a time, the phone's time on each connect and each new location once while connected.
   // uuids: { svc, down, up }. hooks: onEnvelope(env), onState(text, ble), now().
   function GsLink(Msg, uuids, hooks) {
     this.Msg = Msg;
@@ -217,7 +216,17 @@
     this.watched = null; // the device whose disconnect this link listens for
     this.writing = Promise.resolve();
     this.fix = new PhoneFix();
+    // Set when the ground station states another protocol (docs/design/messages.md, The protocol): from then on, on
+    // this connection, the page reads nothing more from it and sends it nothing.
+    this.foreign = "";
   }
+  // One down message: parsed and handed on, unless the link has latched on another protocol.
+  GsLink.prototype.down = function (value) {
+    if (this.foreign) return;
+    const env = parse(value, this.Msg);
+    if (env.foreign) this.foreign = env.err;
+    this.hooks.onEnvelope(env);
+  };
   GsLink.prototype.connected = function () {
     return !!this.up && !!this.dev && !!this.dev.gatt && this.dev.gatt.connected;
   };
@@ -226,6 +235,7 @@
     const h = this.hooks;
     h.onState("connecting " + (dev.name || ""), "connecting");
     const server = await dev.gatt.connect();
+    this.foreign = "";
     const svc = await server.getPrimaryService(this.uuids.svc);
     const down = await svc.getCharacteristic(this.uuids.down);
     let up = null;
@@ -236,7 +246,7 @@
     }
     await down.startNotifications();
     down.addEventListener("characteristicvaluechanged", function (ev) {
-      if (ev.target.value) h.onEnvelope(parse(ev.target.value, self.Msg));
+      if (ev.target.value) self.down(ev.target.value);
     });
     if (this.watched !== dev) {
       this.watched = dev;
@@ -255,12 +265,13 @@
       if (err) h.onState("phone time not sent: " + err);
     }
     try {
-      h.onEnvelope(parse(await down.readValue(), this.Msg));
+      this.down(await down.readValue());
     } catch (e) { /* the notify path is enough */ }
   };
   // One up write, after any write before it. Resolves "" when the ground station took it, else the reason.
   GsLink.prototype.write = function (bytes) {
     const ch = this.up;
+    if (this.foreign) return Promise.resolve(this.foreign);
     if (!ch || !this.connected()) return Promise.resolve("phone not connected to the ground station");
     const done = this.writing.then(function () {
       return ch.writeValueWithResponse ? ch.writeValueWithResponse(bytes) : ch.writeValue(bytes);
@@ -279,8 +290,8 @@
   };
   // The location, when one is due (PhoneFix). Null when nothing was written.
   GsLink.prototype.tick = function (nowMs) {
-    if (!this.connected() || !this.fix.due(nowMs)) return null;
-    return this.write(encodePhoneLocation(this.Msg, this.fix.take(nowMs)));
+    if (!this.connected() || !this.fix.due()) return null;
+    return this.write(encodePhoneLocation(this.Msg, this.fix.take()));
   };
   // Downlink loss from seq gaps. Counts each new seq once; wraps at 16 bits.
   function LossCounter() {
@@ -320,9 +331,8 @@
   // changes only in selectView(), which the page calls from a tab tap, so the screen does not
   // change under the operator's finger.
   const VIEWS = ["pad", "flight", "bench", "link"];
-  // Display wording only: "weak" is within about 5 dB of the SF9/BW125 demodulation limit.
-  const WEAK_SNR_DB = -7.5;
-  const WEAK_RSSI_DBM = -115;
+  // The link is weak below this SNR (WEB.md, What David sees and taps): within 5 dB of SF10's demodulation limit.
+  const WEAK_SNR_DB = -10;
   const INT32_MIN = -2147483648;
   // Display names for the health items (proto/health.yaml, enum health_item). Each item's level and its
   // class in each mission list (show, ack or block) come from the generated codec's table, not from here.
@@ -343,7 +353,6 @@
     logger_room_short: "Log space short",
     logger_erasing: "Erasing a deleted log",
     logger_no_log_open: "No log open",
-    logger_writing_stopped: "Log stopped: low battery",
     logger_flash_faulted: "Flash fault",
     logger_psram_missing: "No PSRAM: not logging",
     lora_not_reported: "LoRa not reported",
@@ -398,14 +407,14 @@
     descent: { word: "DESCENT", sub: "in flight", tone: "flight", text: "descent" },
     retrieval: { word: "RETRIEVAL", sub: "landed, waiting to be found", tone: "landed", text: "retrieval" },
   };
-  const RETRIEVAL_STEP = ["none", "latched", "find received", "Bluetooth on", "unlock pending"];
+  // The page's words for the retrieval step and the continuity classes (the packet's packed parts, by enum name).
+  const RETRIEVAL_STEP = { none: "none", latched: "latched", find_received: "find received", ble_on: "Bluetooth on", unlock_pending: "unlock pending" };
   // Display wording for the event codes (the generated event_code enum). A code this page does not know
   // is shown by its number; none shows no row.
   const EVENT = { launch: "Launch", apogee: "Apogee", landing: "Landing", burnout: "Burnout" };
-  const CONT = ["open", "marginal", "ok", "unknown"];
   // Nav's summary (nav_quality) and the inputs its filter uses (nav_sensors bits), issue #507.
-  const NAV_QUALITY = ["no estimate", "reduced accuracy", "good"];
-  const NAV_SENSORS = ["barometer", "GPS", "accelerometer"];
+  const NAV_QUALITY = { none: "no estimate", poor: "reduced accuracy", good: "good" };
+  const NAV_SENSORS = { baro: "barometer", gps: "GPS", accel: "accelerometer" };
   // The armed keepalive is the page's timer: provisional 20 s. It runs
   // only while the rocket is armed on the pad and the page is in the foreground (PG-3).
   const KEEPALIVE_MS = 20000;
@@ -429,7 +438,7 @@
   // storage.md, Restart): it shows as worked, with what it means.
   const RESULT = {
     worked: { text: "worked" },
-    worked_not_logged: { text: "done, not logged", worked: true, next: "It took effect, but the log is full or has stopped writing, so the flight log doesn't show it." },
+    worked_not_logged: { text: "done, not logged", worked: true, next: "It took effect, but the log is full, so the flight log doesn't show it." },
     wrong_phase: { text: "refused, wrong state", next: "The rocket does not take this command in its current state." },
     replay: { text: "refused, old command number", next: "Tap again. The ground station signs the rocket's next number." },
     bad_signature: { text: "refused, bad signature", next: "The ground station and the rocket must be built with the same key file." },
@@ -444,9 +453,11 @@
     no_sim: { text: "refused, sim isn't in this build", next: "Sim isn't built into the Tracker yet." },
     unknown_option: { text: "refused, this Tracker doesn't know that option", next: "Update the Tracker to the ground station's version, then tap again." },
   };
-  // No log open: only a power-up opens one (storage.md, One log per power-up), so after a delete on a full board Arm
-  // waits for a power-cycle into Safe. Said on the hard stop, so it isn't a surprise at the pad.
-  const NO_LOG_WHY = "Only a power-up opens a log: power the Tracker off and on in Safe, then Arm.";
+  // No log open: a log opens only at a power-up, and only with room and fewer than 8 logs on flash (storage.md, The
+  // log), so a full Tracker (a brownout loop on the pad fills the 8) needs a delete, and then a power-cycle into Safe.
+  // Said on the hard stop, so it isn't a surprise at the pad.
+  const NO_LOG_WHY = "A log opens only at a power-up, with room for it: if the Tracker is full, delete its oldest log " +
+    "on the Bench tab; then power the Tracker off and on in Safe, then Arm.";
   const ICON = {
     ok: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5l5 5L20 6.5" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     warn: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3L22.5 21h-21z" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round"/><path d="M12 10v5M12 17.6v.4" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/></svg>',
@@ -486,8 +497,9 @@
         '<button type="button" class="ack" data-press="ack" data-arg="' + esc(x.key) + '">Ack</button></div>';
     }).join("") + '<p class="note">' + note + "</p>";
   }
-  function chList(mask) {
-    const on = [1, 2, 3, 4].filter(function (n) { return (mask >> (n - 1)) & 1; });
+  // A pyro channel set as words, in channel order: bit n-1 is channel n (f is the field, set its bit names).
+  function chList(f, set) {
+    const on = Object.keys(set).map(function (b) { return f.bits[b] + 1; }).sort(function (x, y) { return x - y; });
     return on.length ? on.map(function (n) { return "channel " + n; }).join(", ") : "none";
   }
 
@@ -830,13 +842,15 @@
     const age = this.ageS(nowMs);
     const bleUp = this.ble === "connected";
     const nc = this.nextContact(nowMs);
-    // The announced next packet sets when the link is lost: a missed beacon. With none announced, two pad periods.
-    const stale = age === null || (nc ? nc.missed : age > STALE_AFTER_S);
-    const weak = !!this.env && (this.env.snrDb < WEAK_SNR_DB || this.env.rssiDbm < WEAK_RSSI_DBM);
+    // The announced next packet sets when the link is lost: a missed beacon. With none announced, nothing is due, so
+    // age alone never makes it lost (GS.md, Outputs).
+    const stale = age === null || (!!nc && nc.missed);
+    const weak = !!this.env && this.env.snrDb < WEAK_SNR_DB;
     const level = !bleUp || stale || this.unread || this.restored ? "lost" : weak ? "weak" : "healthy";
     let packet = age === null ? "no packet yet" : (level === "lost" ? "last packet " : "packet ") + ageText(age) + " ago";
     if (this.restored) packet = "no packet since the ground station restarted";
-    const next = !nc || this.unread ? "" : nc.missed ? " · beacon missed, due " + clockText(nc.lateS) + " ago"
+    const unannounced = !!this.pkt && !this.restored && age !== null && this.pkt.next_tx_ds === NEXT_UNKNOWN;
+    const next = this.unread ? "" : unannounced ? " · next not announced" : !nc ? "" : nc.missed ? " · beacon missed, due " + clockText(nc.lateS) + " ago"
       : " · next contact in " + clockText(nc.inS);
     const text = "Link " + level + (bleUp ? "" : " · phone not connected") +
       (this.unread ? " · packet not readable, see Link" : "") + " · " + packet + next;
@@ -969,7 +983,7 @@
     const e = this.env;
     return card(this.isGo() ? "1. Link" : "Link",
       row("Last packet", ln.age === null ? "none yet" : ageText(ln.age) + " ago" + (ln.stale ? ", stale" : ""), ln.age !== null && !ln.stale ? "ok" : "stop") +
-      row("Signal", e && ln.age !== null ? e.rssiDbm + " dBm, " + (ln.weak ? "weak" : "good") : "unknown", e && ln.age !== null ? (ln.weak ? "warn" : "ok") : "") +
+      row("Signal", e && ln.age !== null ? "SNR " + e.snrDb.toFixed(1) + " dB, " + (ln.weak ? "weak" : "good") : "unknown", e && ln.age !== null ? (ln.weak ? "warn" : "ok") : "") +
       row("Bluetooth", ln.bleUp ? "connected" : "not connected", ln.bleUp ? "ok" : "stop"));
   };
   // The GO view is what the Pad tab shows before arming.
@@ -1004,12 +1018,13 @@
     return "every " + KEEPALIVE_MS / 1000 + " s while this page is open, " + last;
   };
   // The GPS row. With fix_stale, fix_type is the last fix's and num_sv is 0 (proto/lora_packet.yaml), so the row
-  // says there is no current fix and names the last one's kind.
+  // says there is no current fix and names the last one's kind, always 2D or 3D, as the ground station's Fix row does
+  // (GS.md, Outputs).
   Viewer.prototype.gpsText = function () {
     const p = this.pkt;
     const fix = this.Msg.enumName(this.field("fix_type"), p.fix_type);
+    if (this.bits("flags").fix_stale) return "no fix, last " + (fix === "fix_3d" ? "3D" : "2D");
     const kind = fix === "fix_3d" ? "3D fix" : fix === "fix_2d" ? "2D fix" : "no fix";
-    if (this.bits("flags").fix_stale) return "no current fix, last was a " + kind;
     return kind + ", " + p.num_sv + " satellites";
   };
   // Values the packet sends when the health board has not published (proto/lora_packet.yaml): shown as no data.
@@ -1115,11 +1130,13 @@
   // The rocket's own estimate rows: nav's height above the pad, its vertical speed, the peak so far and nav's
   // health. They come from nav, not the GPS fix, so they stay while gps_valid is clear.
   Viewer.prototype.navRows = function (p) {
-    const q = p.nav_quality;
-    const used = NAV_SENSORS.filter(function (n, i) { return (p.nav_sensors >> i) & 1; });
-    const none = q === 0;
-    return row("Navigation", (NAV_QUALITY[q] || "quality " + q) + (none ? "" : ", from " + (used.join(", ") || "no sensor")),
-      none ? "stop" : q === 1 ? "warn" : "ok") +
+    const q = this.Msg.enumName(this.field("nav_quality"), p.nav_quality);
+    const bit = this.field("nav_sensors").bits;
+    const used = Object.keys(this.bits("nav_sensors")).sort(function (x, y) { return bit[x] - bit[y]; })
+      .map(function (b) { return NAV_SENSORS[b] || b; });
+    const none = q === "none";
+    return row("Navigation", (NAV_QUALITY[q] || "quality " + p.nav_quality) + (none ? "" : ", from " + (used.join(", ") || "no sensor")),
+      none ? "stop" : q === "poor" ? "warn" : "ok") +
       row("Highest so far", p.peak_alt_m > 0 ? p.peak_alt_m.toFixed(0) + " m above ground" : "not launched");
   };
   // The latest event (launch, apogee, landing), from the event block. The age is the packet's own, as of the
@@ -1143,18 +1160,26 @@
     const worst = h.items.some(function (x) { return x.level === "faulted"; }) ? "stop" : h.items.some(function (x) { return x.level === "degraded"; }) ? "warn" : "ok";
     const healthText = h.noData ? "no data" : h.items.length ? h.items.map(function (x) { return x.name + (x.cls === "ack" && x.acked ? " (acked)" : ""); }).join(", ") +
       (h.more ? ", and more items than this packet shows" : "") : "none";
-    const step = RETRIEVAL_STEP[(p.flags >> 11) & 7] || "step " + ((p.flags >> 11) & 7);
-    const cont = [1, 2, 3, 4].map(function (n) { return n + " " + CONT[(p.pyro_cont >> (2 * n - 2)) & 3]; }).join(", ");
+    const M = this.Msg;
+    const stepPart = this.field("flags").parts.retrieval_step;
+    const stepCode = M.partValue(stepPart, p.flags);
+    const step = RETRIEVAL_STEP[M.enumName(stepPart, stepCode)] || "step " + stepCode;
+    const ch = this.field("pyro_cont").parts.ch;
+    const cont = Array.from({ length: ch.count }, function (x, i) {
+      const code = M.partValue(ch, p.pyro_cont, i);
+      return (i + 1) + " " + (M.enumName(ch, code) || "class " + code);
+    }).join(", ");
     let pin = '<div class="row"><span class="k">Position</span><span class="v">no fix seen yet</span></div>';
     if (pos) {
       pin = row(this.posLabel(fl), pos.replace(",", ", "), fl.gps_valid ? "ok" : "warn") +
         '<div class="links"><a class="btn" href="geo:' + pos + "?q=" + encodeURIComponent(pos + " (HT-G4)") + '">Open in Maps</a>' +
         '<a class="btn" href="https://maps.google.com/?q=' + encodeURIComponent(pos) + '">Google Maps</a></div>';
     }
+    const noNav = this.Msg.enumName(this.field("nav_quality"), p.nav_quality) === "none";
     return card("Flight",
       row("State", st.text) +
-      row("Altitude", p.nav_quality === 0 ? "no estimate" : p.alt_agl_m.toFixed(0) + " m above ground") +
-      row("Vertical speed", p.nav_quality === 0 ? "no estimate" : Math.abs(up).toFixed(1) + " m/s " + (up >= 0 ? "up" : "down")) +
+      row("Altitude", noNav ? "no estimate" : p.alt_agl_m.toFixed(0) + " m above ground") +
+      row("Vertical speed", noNav ? "no estimate" : Math.abs(up).toFixed(1) + " m/s " + (up >= 0 ? "up" : "down")) +
       this.navRows(p) +
       this.eventRow(p) +
       row("Height (GPS)", this.gpsHeightText())) +
@@ -1169,7 +1194,7 @@
         (fl.altimeter_only ? row("Mode", "altimeter only", "warn") : "") +
         (fl.warm_restart ? row("Restart", "restarted in flight", "warn") : "")) +
       card("Pyro",
-        row("Fired", chList(p.pyro_fired)) + row("Continuity", cont) + row("Locked out", chList(p.pyro_locked)));
+        row("Fired", chList(this.field("pyro_fired"), this.bits("pyro_fired"))) + row("Continuity", cont) + row("Locked out", chList(this.field("pyro_locked"), this.bits("pyro_locked"))));
   };
   // Find: two commands, one button each, each with its own answer (lora.md, Find). Shown in retrieval,
   // where the rocket takes them. Beep stays on a rocket with no beeper; the rocket answers "no beeper".
@@ -1205,7 +1230,7 @@
     const p = this.pkt;
     if (!p) return card("Sim", row("Rocket", "no packet yet"));
     const fl = this.bits("flags");
-    return card("Sim", row("Sim mode", fl.sim ? "ON" : "off", fl.sim ? "warn" : "") + row("Locked out", chList(p.pyro_locked))) +
+    return card("Sim", row("Sim mode", fl.sim ? "ON" : "off", fl.sim ? "warn" : "") + row("Locked out", chList(this.field("pyro_locked"), this.bits("pyro_locked")))) +
       '<div class="btns"><button type="button" data-press="sim-on">Sim on</button><button type="button" data-press="sim-off">Sim off</button></div>' +
       '<p class="note">The rocket takes sim on and off only at pad safe.</p>' + this.lastTapHtml();
   };
@@ -1275,7 +1300,7 @@
   };
 
   const GsEnvelope = { parse, encodeIntent, encodePhoneTime, encodePhoneLocation, encodeForgetOthers, forgetOthersText, PhoneFix, GsLink, LossCounter, RepeatFilter, Viewer,
-    VIEWS, STALE_AFTER_S, TYPE_RAW_LORA, TYPE_COMMAND, TYPE_LAST, TYPE_BUILD, KEEPALIVE_MS, LOCATION_EVERY_MS, LOCATION_FRESH_MS };
+    VIEWS, KEEPALIVE_MS };
   if (typeof module !== "undefined" && module.exports) module.exports = GsEnvelope;
   if (typeof globalThis !== "undefined") globalThis.GsEnvelope = GsEnvelope;
 })();

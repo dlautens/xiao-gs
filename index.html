@@ -6,7 +6,7 @@
   <title>HT-G4 ground station</title>
   <!-- Which ht-g4 commit this page was mirrored from. tools/web-mirror.sh stamps it (tools/web-stamp.py); a local
        copy keeps "dev". -->
-  <meta name="htg4-page" content="6e85e30e">
+  <meta name="htg4-page" content="c3e17941">
   <!-- The phone page: a viewer. Used outdoors on an Android phone in Chrome,
        often one-handed, so type is large, tap targets are at least 48 px, and every colour also
        carries a word or an icon. Self-contained: it loads only the scripts beside it. -->
@@ -139,11 +139,11 @@
   <!-- Generated codec (proto/gen/htg4_msg.js), the in-place redraw (patch.js), the ground station link and viewer (gs_envelope.js),
        the Tracker link and log download (log_download.js) and the flight profile (flight_profile.js),
        served beside this page. -->
-  <script src="htg4_msg.js?v=6e85e30e"></script>
-  <script src="patch.js?v=6e85e30e"></script>
-  <script src="gs_envelope.js?v=6e85e30e"></script>
-  <script src="log_download.js?v=6e85e30e"></script>
-  <script src="flight_profile.js?v=6e85e30e"></script>
+  <script src="htg4_msg.js?v=c3e17941"></script>
+  <script src="patch.js?v=c3e17941"></script>
+  <script src="gs_envelope.js?v=c3e17941"></script>
+  <script src="log_download.js?v=c3e17941"></script>
+  <script src="flight_profile.js?v=c3e17941"></script>
 <script>
 (function () {
   "use strict";
@@ -202,7 +202,7 @@
   // unavailable: nothing is sent, and the ground station shows "no phone fix".
   if (navigator.geolocation) {
     navigator.geolocation.watchPosition(function (pos) { gs.fix.update(pos); }, function () { /* nothing to send */ },
-      { enableHighAccuracy: true, maximumAge: GsEnvelope.LOCATION_EVERY_MS });
+      { enableHighAccuracy: true });
   }
 
   // The selected view is the page's own state, kept in the address (#flight) so a reload keeps

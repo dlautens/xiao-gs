@@ -24,7 +24,7 @@
     const log = M.decodeLog(bytes), recs = log.records;
     if (!recs.length) throw new Error("This file holds no flight log records.");
     const T = M.TABLE;
-    const bus = function (name) { return T.layouts.find(function (l) { return l.name === name && l.version === T.current[name]; }); };
+    const bus = function (name) { return T.layouts.find(function (l) { return l.name === name; }); };
     const logType = function (name) { return T.log.types.find(function (t) { return t.name === name; }); };
     const field = function (lay, name) { return lay.fields.find(function (f) { return f.name === name; }); };
     const en = function (lay, name, v) { return M.enumName(field(lay, name), v); };
@@ -169,8 +169,10 @@
         if (!events.some(function (e) { return e.kind === m.kind; })) events.push({ t: m.t, kind: m.kind });
       } else if (m.kind === "reboot") {
         marks.push(m);
-      } else if (m.kind === "close" || m.kind === "unlock") {
+      } else if (m.kind === "close") {
         marks.push({ t: m.t, kind: "close", reason: m.reason || "" });
+      } else if (m.kind === "unlock") {
+        marks.push({ t: m.t, kind: "unlock" }); // back in Safe; the log goes on until the power goes off
       }
     });
     if (!states.length) oldStates.forEach(function (s) { if (s.s && (!states.length || states[states.length - 1].s !== s.s)) states.push(s); });

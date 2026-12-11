@@ -7,8 +7,6 @@
  * characteristic. Browser: globalThis.FlightProfile. Node: module.exports. */
 (function () {
   "use strict";
-  const READ_BYTES = 140;
-  const NAME_BYTES = 30; // proto/trk_profile.yaml name: UTF-8, 0-padded
   // The expected flight time and the Boost time within it, as flight checks them (profile.hpp, check_layout;
   // flight.md, The flight profile; #1228): more than 0, and what the record's 16 bits hold. The default Boost time is
   // the firmware's (kDefaultBoostS).
@@ -16,8 +14,6 @@
   const EXPECTED_MAX_S = 0xffff;
   const BOOST_MIN_S = 1;
   const DEFAULT_BOOST_S = 30;
-  const PRESETS_MAX = 4; // proto/trk_profile.yaml: up to four retrieval presets
-  const PRESET_NAME_BYTES = 12; // each preset's name in preset_name
   const U32_MAX = 0xffffffff;
   // Where this phone keeps the last profile the Tracker saved, to send again after a new image clears it
   // (WEB.md, Bench tab; #328). A convenience only: what is on the Tracker always comes from its read.
@@ -58,6 +54,12 @@
     throw new Error("the generated codec is not loaded");
   }
 
+  // The record's sizes, from proto/trk_profile.yaml: the name's bytes (UTF-8, 0-padded), the most retrieval presets,
+  // and each preset's name bytes in preset_name (preset i at i times that).
+  const NAME_BYTES = codec().fieldOf("trk_profile", "name").count;
+  const PRESETS_MAX = codec().fieldOf("trk_profile", "preset_fast_s").count;
+  const PRESET_NAME_BYTES = codec().fieldOf("trk_profile", "preset_name").count / PRESETS_MAX;
+
   function bytesOf(buf) {
     if (buf instanceof Uint8Array) return buf;
     if (buf instanceof DataView) return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
@@ -87,12 +89,10 @@
   // defaultInUse) and the last write judged since boot. {err} when it can't be read.
   function parseProfile(buf, M) {
     const C = codec(M);
-    const bytes = bytesOf(buf);
-    if (bytes.length !== READ_BYTES) return { err: "the flight profile is " + bytes.length + " bytes" };
     let m;
     let r;
     try {
-      m = C.decodeWire("trk_ble_profile", bytes);
+      m = C.decodeWire("trk_ble_profile", bytesOf(buf));
       r = C.decodeWire("trk_profile", Uint8Array.from(m.record));
     } catch (e) {
       return { err: "not a flight profile: " + String(e.message || e) };
@@ -133,7 +133,7 @@
     name.set(nameBytes(req.name));
     const rawBit = C.fieldOf("trk_profile", "options").bits.raw_accel_log;
     const list = req.presets || [];
-    const zeros = function () { return [0, 0, 0, 0]; };
+    const zeros = function () { return new Array(PRESETS_MAX).fill(0); };
     const fast = zeros(), win = zeros(), first = zeros(), cap = zeros(), growth = zeros();
     const pname = new Uint8Array(PRESETS_MAX * PRESET_NAME_BYTES);
     list.slice(0, PRESETS_MAX).forEach(function (p, i) {
