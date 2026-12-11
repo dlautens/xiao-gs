@@ -6,7 +6,7 @@
   <title>HT-G4 ground station (tree)</title>
   <!-- Which ht-g4 commit this page was mirrored from. tools/web-mirror.sh stamps it (tools/web-stamp.py); a local
        copy keeps "dev". -->
-  <meta name="htg4-page" content="f18696cc">
+  <meta name="htg4-page" content="dfb0cf42">
   <!-- The phone page: a viewer. Used outdoors on an Android phone in Chrome,
        often one-handed, so type is large, tap targets are at least 48 px, and every colour also
        carries a word or an icon. Self-contained: it loads only the scripts beside it. -->
@@ -130,12 +130,16 @@
       <div id="r-link"></div><div id="r-sim"></div></section>
   </main>
   <p class="note" id="r-build"></p>
-  <script src="../htg4_msg.js?v=f18696cc"></script>
-  <script src="../patch.js?v=f18696cc"></script>
-  <script src="../gs_envelope.js?v=f18696cc"></script>
-  <script src="../log_download.js?v=f18696cc"></script>
-  <script src="../flight_profile.js?v=f18696cc"></script>
-  <script src="../page.js?v=f18696cc"></script>
+  <script src="../htg4_msg.js?v=dfb0cf42"></script>
+  <script src="../patch.js?v=dfb0cf42"></script>
+  <script src="../gs_envelope.js?v=dfb0cf42"></script>
+  <script src="../log_download.js?v=dfb0cf42"></script>
+  <script src="../flight_profile.js?v=dfb0cf42"></script>
+  <script src="../page.js?v=dfb0cf42"></script>
+  <!-- The demo (?demo): prepared states, no boards. Under try/ only. -->
+  <script>var module = {};</script>
+  <script src="web_states.js?v=dfb0cf42"></script>
+  <script src="demo.js?v=dfb0cf42"></script>
   <script>
   // Layout: a tree. Home lists Rocket, Tracker and Links; Tracker lists its logs and the flight profile. One screen
   // at a time, kept in the address (#logs) so a reload keeps it; Back goes up one level.

@@ -11,6 +11,7 @@
     body { margin: 0; padding: 16px; background: #ebe8e1; color: #16181d; font: 17px/1.4 system-ui, sans-serif; }
     a.btn { display: flex; min-height: 64px; align-items: center; margin-top: 12px; padding: 0 18px; border-radius: 12px;
       background: #fff; color: #16181d; font-size: 20px; font-weight: 800; text-decoration: none; }
+    a.btn.demo { min-height: 48px; margin-top: 6px; font-size: 17px; background: #4c1d95; color: #fff; }
     p { margin: 6px 4px 0; } .warn { font-weight: 700; color: #a8001c; }
   </style>
 </head>
@@ -20,11 +21,17 @@
     or the second one will not reach the boards.</p>
   <p>All three run the same code; only the layout differs. Chrome remembers the boards for all of them.</p>
   <a class="btn" href="../index.html">A. Tabs: Rocket, Tracker, Links</a>
+  <a class="btn demo" href="tabs.html?demo">Demo with no boards ▸</a>
   <p>Three tabs along the bottom. Rocket follows the rocket's state; Tracker holds the logs, then the flight profile.</p>
   <a class="btn" href="folds.html">B. Folds: one page, sections fold open</a>
+  <a class="btn demo" href="folds.html?demo">Demo with no boards ▸</a>
   <p>No tabs. Rocket, Tracker logs, Flight profile and Links fold open one at a time.</p>
   <a class="btn" href="tree.html">C. Tree: Home, then each part</a>
+  <a class="btn demo" href="tree.html?demo">Demo with no boards ▸</a>
   <p>Home lists Rocket, Tracker and Links; Tracker lists Logs and Flight profile. Back goes up one level.</p>
   <p>The two link lines (ground station, Tracker) are at the top of every screen in all three.</p>
+  <p>Each Demo link shows that layout with made-up data and no boards: the purple button steps the rocket from the pad
+    through Armed, Boost and Descent to Retrieval, beside a Tracker with logs and a saved profile. Nothing is sent; a
+    tap that would send says the page is not connected. The tabs demo is a copy of A (try/tabs.html).</p>
 </body>
 </html>
