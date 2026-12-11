@@ -1,0 +1,167 @@
+/* The control page's wiring (docs/design/web/WEB.md), shared by every layout of it: the two Bluetooth links, the
+ * regions they draw, the taps and the once-a-second tick. A layout is the HTML around it: it holds an element
+ * r-<name> for each region it shows (head, banners, gsLine, trkLine, rocket, sim, link, build, tracker, profile)
+ * and its own way between them, and calls HTG4Page.draw() after it changes what is on screen. This file writes
+ * nothing of its own. */
+(function () {
+  "use strict";
+  /* Same UUIDs as firmware/apps/gs/main/gs_ble.hpp (and xiao-tracker ui_ble.h). */
+  const SVC = "8aa1a001-c0de-4b1e-9a11-58414f2d4753";
+  const DOWN = "8aa1a002-c0de-4b1e-9a11-58414f2d4753";
+  const UP = "8aa1a003-c0de-4b1e-9a11-58414f2d4753"; // requests, phone time and location (apps/gs/README.md "Command contract")
+  const $ = function (id) { return document.getElementById(id); };
+  let viewer = new GsEnvelope.Viewer(HTG4Msg);
+  viewer.pageStamp = document.querySelector('meta[name="htg4-page"]').content;
+  let now = function () { return Date.now(); };
+  const shown = {};
+
+  // Patches a region in place when its text changed (patch.js), so a button stays under a finger and a field keeps
+  // what is typed in it (WEB.md, How it runs: Redraws keep his place). A region the layout does not hold is skipped.
+  function region(name, html) {
+    const el = $("r-" + name);
+    if (!el || shown[name] === html) return;
+    shown[name] = html;
+    PagePatch.patch(el, html);
+  }
+  function draw() {
+    const r = viewer.regions(now());
+    Object.keys(r).forEach(function (k) { region(k, r[k]); });
+  }
+
+  // GsLink's state: ble is the link's own state; text alone (phone time not sent) is a failure to show on its line.
+  function setSt(text, ble, fail) {
+    if (ble) viewer.setBle(ble, now(), fail || "");
+    else viewer.bleText = text;
+    draw();
+  }
+  const gs = new GsEnvelope.GsLink(HTG4Msg, { svc: SVC, down: DOWN, up: UP }, {
+    onEnvelope: function (env) { viewer.onEnvelope(env, now()); draw(); },
+    onState: function (text, ble) { setSt(text, ble); },
+    now: function () { return Date.now(); },
+  });
+  // The Tracker: its own Bluetooth link, for the logs, the unlock and the flight profile, and its line at the top.
+  let prof = null;
+  const trk = LogDownload.bind($("r-tracker"), function (up) { viewer.setTracker(up); if (prof) prof.draw(); draw(); },
+    { onProfile: function (bytes) { if (prof) prof.onBytes(bytes); },
+      onRoom: function (text) { viewer.setRoom(text); draw(); },
+      onLine: function (html) { region("trkLine", html); } });
+  // The flight-profile card; its summary goes to the GO view (WEB.md, Rocket).
+  prof = FlightProfile.bind($("r-profile"), trk, function (lines) { viewer.setProfile(lines); draw(); },
+    function (list) { viewer.setPresets(list); draw(); });
+
+  // The phone's location for the ground station's distance and bearing (WEB.md, Location). Denied or
+  // unavailable: nothing is sent, and the ground station shows "no phone fix".
+  if (navigator.geolocation) {
+    navigator.geolocation.watchPosition(function (pos) { gs.fix.update(pos); }, function () { /* nothing to send */ },
+      { enableHighAccuracy: true });
+  }
+
+  // The page's own byte for a tap (1-255). The relay echoes it, so the page knows its own tap.
+  function tapByte() {
+    const b = new Uint8Array(1);
+    do { crypto.getRandomValues(b); } while (b[0] === 0);
+    return b[0];
+  }
+
+  // A tap on a page button: one request, or a change to what the page shows (the Arm confirm step,
+  // the unlock confirm step). The unlock goes straight to the Tracker, not the ground station.
+  // Forget all but this one, on the ground station only: asks first, then one up write (#762).
+  document.addEventListener("click", function (ev) {
+    if (ev.target.closest("button[data-link=gs]")) {
+      connect();
+      return;
+    }
+    if (ev.target.closest("button[data-gsbond]")) {
+      if (!window.confirm(GsEnvelope.forgetOthersText())) return;
+      gs.forgetOthers().then(function (err) { viewer.forgotOthers(err); draw(); });
+      return;
+    }
+    const b = ev.target.closest("button[data-press]");
+    if (!b) return;
+    const intent = viewer.press(b.dataset.press, b.dataset.arg, new Date().toLocaleTimeString(), tapByte());
+    draw();
+    if (!intent) return;
+    if (intent.tracker === "unlock") {
+      trk.tracker.unlock().then(function (answer) { viewer.noteUnlock(answer); draw(); },
+        function (e) { viewer.sent(String(e.message || e)); draw(); });
+      return;
+    }
+    gs.request(intent).then(function (err) { viewer.sent(err); draw(); });
+  });
+
+  // Once a second: ages count up, the keepalive goes when it is due, and the location when one is due.
+  // A page in the background sends no keepalive (PG-3); a closed page sends nothing.
+  function tick() {
+    if (viewer.keepaliveDue(now(), document.visibilityState === "visible")) {
+      gs.request(viewer.keepaliveIntent(now(), tapByte())).then(function (err) { viewer.keepaliveSent(err); draw(); });
+    }
+    gs.tick(Date.now());
+    draw();
+    trk.draw();
+    prof.draw();
+  }
+  document.addEventListener("visibilitychange", tick);
+
+  function hilTestMode() {
+    const host = location.hostname;
+    if (host !== "127.0.0.1" && host !== "localhost") return false;
+    return new URLSearchParams(location.search).get("hil") === "1";
+  }
+
+  // Connect: always Chrome's device list. A paired ground station connects with no PIN; one that lost this phone's
+  // pairing asks for it (WEB.md, Connecting). The HIL run's test mode picks the granted device by name instead.
+  async function connect() {
+    if (!navigator.bluetooth) return setSt("", "cant");
+    try {
+      let dev;
+      if (hilTestMode()) {
+        const wanted = new URLSearchParams(location.search).get("ble_name") || "";
+        const devices = typeof navigator.bluetooth.getDevices === "function" ? await navigator.bluetooth.getDevices() : [];
+        dev = devices.find(function (d) { return d.name === wanted; });
+        if (!dev) return setSt("", "idle", "test mode: " + (wanted || "no device name") + " is not granted");
+      } else {
+        dev = await navigator.bluetooth.requestDevice({
+          filters: [{ name: "XIAO-GS" }, { services: [SVC] }],
+          optionalServices: [SVC],
+        });
+      }
+      await gs.open(dev);
+    } catch (e) {
+      setSt("", "idle", String(e.message || e));
+    }
+  }
+
+  // After a reload: the ground station Chrome granted this page before (getDevices), once its scan has heard it, with
+  // no device list (WEB.md, Waits). Not heard: its line says so, and Connect opens the list.
+  async function reconnect() {
+    if (typeof navigator.bluetooth.getDevices !== "function") return;
+    const dev = (await navigator.bluetooth.getDevices()).find(function (d) { return d.name === "XIAO-GS"; });
+    if (!dev) return;
+    setSt("", "connecting");
+    if (await LogDownload.heard(dev)) return gs.open(dev);
+    setSt("", "not_heard");
+  }
+
+  if (!navigator.bluetooth) setSt("", "cant");
+  else if (!hilTestMode()) {
+    reconnect().catch(function (e) { setSt("", "idle", String(e.message || e)); });
+    trk.reconnect();
+  }
+  const ticking = setInterval(tick, 1000);
+  draw();
+  window.HTG4Page = { draw: draw };
+  // Test hook (firmware/tests/web/look_web_page.js): show a prepared viewer, Tracker logs and flight-profile
+  // card (profile: {card, link}) at a fixed time, with no radio.
+  window.GsPageTest = {
+    show: function (v, atMs, session, profile) {
+      clearInterval(ticking); // a prepared state stays as shown
+      viewer = v;
+      now = function () { return atMs; };
+      draw();
+      const s = session || new LogDownload.Session();
+      $("r-tracker").innerHTML = s.html(atMs);
+      $("r-trkLine").innerHTML = s.lineHtml(atMs);
+      $("r-profile").innerHTML = profile ? profile.card.html(profile.link) : "";
+    },
+  };
+})();

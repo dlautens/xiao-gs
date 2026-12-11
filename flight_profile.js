@@ -1,6 +1,6 @@
-/* The flight profile on the phone page (docs/design/web/WEB.md, Bench tab and Pad tab; tracker/flight.md, The
- * flight profile; tracker/channels.md, Flight profile; #778). The Bench tab's builder and standard profiles, and
- * the Pad tab's summary line. The Tracker holds the profile and judges every write: the page reads what is on
+/* The flight profile on the phone page (docs/design/web/WEB.md, The Tracker and Rocket; tracker/flight.md, The
+ * flight profile; tracker/channels.md, Flight profile; #778). The Tracker screen's builder and standard profiles, and
+ * the GO view's summary line. The Tracker holds the profile and judges every write: the page reads what is on
  * the Tracker, puts a record together, sends it, and shows the Tracker's answer. It decides nothing about it.
  * Wire layout is proto/trk_profile.yaml inside trk_ble_profile_write.yaml (the write) and trk_ble_profile.yaml
  * (the read), all through the generated codec. The link is log_download.js's Tracker, on the flight-profile
@@ -16,7 +16,7 @@
   const DEFAULT_BOOST_S = 30;
   const U32_MAX = 0xffffffff;
   // Where this phone keeps the last profile the Tracker saved, to send again after a new image clears it
-  // (WEB.md, Bench tab; #328). A convenience only: what is on the Tracker always comes from its read.
+  // (WEB.md, The Tracker; #328). A convenience only: what is on the Tracker always comes from its read.
   const SAVED_KEY = "htg4.flightProfile.lastSaved";
   const U16_MAX = 0xffff;
 
@@ -200,7 +200,7 @@
   }
 
   /* The flight profile as the page shows it. The page's only state is the draft in the builder's controls
-   * (dropped at each read from the Tracker) and the last answer's line; what is on the Tracker always
+   * (cleared only when the Tracker saves this phone's write) and the last answer's line; what is on the Tracker always
    * comes from its read. opts: msg (the codec), storage (where the last saved profile is kept; the browser's
    * localStorage by default, none when it can't be used). */
   function Card(opts) {
@@ -210,6 +210,7 @@
     this.read = null; // parseProfile of the Tracker's read, {err}, or null before one
     this.draft = {}; // field -> what the control holds before Send
     this.note = ""; // the Tracker's answer to the last Send
+    this.more = false; // the builder's More settings fold is open; kept here so a redraw does not close it
     this.writeId = (Date.now() >>> 0) || 1; // names each write; the read answers with it
   }
   // The Tracker link dropped: nothing is known about the Tracker's profile until the next read.
@@ -224,10 +225,9 @@
   };
   Card.prototype.onRead = function (p) {
     this.read = p;
-    if (!p.err) this.draft = {};
   };
   // The retrieval presets by number and name: the Tracker's, else the last profile this phone saved on it, else
-  // none. The Flight tab's preset buttons use them (the ground station link carries no names).
+  // none. The Rocket screen's preset buttons use them (the ground station link carries no names).
   Card.prototype.presetList = function () {
     if (this.read && !this.read.err && this.read.record.presets.length) return this.read.record.presets;
     const saved = this.saved();
@@ -368,7 +368,7 @@
   Card.prototype.parse = function (bytes) {
     return parseProfile(bytes, this.M);
   };
-  // The Pad tab's lines (WEB.md, Pad tab before arming): the saved name or note and whether this flight uses
+  // The GO view's lines (WEB.md, Rocket): the saved name or note and whether this flight uses
   // a Guide, from the Tracker's read. null while the Tracker is not connected.
   Card.prototype.summary = function (up) {
     if (!up) return null;
@@ -381,8 +381,8 @@
       guide: GUIDE[r.guide] || "Guide " + r.guide,
     };
   };
-  // The Bench tab's flight-profile card. link = {up, safe}: the Tracker link, and whether its status reports
-  // Safe. Send buttons show only while both hold (WEB.md, Bench tab); the Tracker judges the write.
+  // The flight-profile card. link = {up, safe}: the Tracker link, and whether its status reports Safe. Send buttons
+  // show only while both hold (WEB.md, The Tracker); the Tracker judges the write.
   Card.prototype.html = function (link) {
     if (!link || !link.up) return "";
     let out = "<h2>Flight profile</h2>";
@@ -421,12 +421,14 @@
       '<label>Name or note <input type="text" maxlength="' + NAME_BYTES + '" data-fp="name" value="' + esc(v.name) + '"></label>' +
       '<label>Expected flight, minutes <input type="number" min="0" max="' + Math.floor(EXPECTED_MAX_S / 60) +
       '" step="any" inputmode="decimal" data-fp="minutes" value="' + esc(v.minutes) + '"></label>' +
-      '<label>Boost time, seconds <input type="number" min="' + BOOST_MIN_S + '" step="1" inputmode="numeric" data-fp="boost" value="' + esc(v.boost) + '"></label>' +
       '<label>Guide <select data-fp="guide">' + guideOpts + "</select></label>" +
       '<label>Starting retrieval preset <select data-fp="preset">' + presetOpts + "</select></label>" +
-      "<h3>Retrieval presets</h3>" + '<p class="note">Each preset is a wake schedule after landing. In flight, pick one on the Flight tab.</p>' + presetRows +
+      "<h3>Retrieval presets</h3>" + '<p class="note">Each preset is a wake schedule after landing. In flight, pick one on the Rocket screen.</p>' + presetRows +
       (rows.length < PRESETS_MAX && link.safe ? '<div class="btns"><button type="button" data-fp="add-preset">Add a preset</button></div>' : "") +
-      '<label>Raw accelerometer log <select data-fp="raw">' + opts([["off", RAW.off], ["on", RAW.on]], v.raw) + "</select></label>" +
+      // Settings seldom changed, folded so the builder stays short.
+      "<details" + (this.more ? " open" : "") + '><summary data-fp="more">More settings</summary>' +
+      '<label>Boost time, seconds <input type="number" min="' + BOOST_MIN_S + '" step="1" inputmode="numeric" data-fp="boost" value="' + esc(v.boost) + '"></label>' +
+      '<label>Raw accelerometer log <select data-fp="raw">' + opts([["off", RAW.off], ["on", RAW.on]], v.raw) + "</select></label></details>" +
       (link.safe ? '<div class="btns"><button type="button" data-fp="send">Send to Tracker</button></div>' : "") + "</div>";
     const saved = this.saved();
     if (p.defaultInUse && saved && link.safe) {
@@ -443,7 +445,7 @@
   };
 
   // The page's wiring: the card in region el, beside log_download.js's Tracker card trk ({session, tracker}).
-  // onSummary(lines) gets the Pad tab's lines whenever they change, and onPresets(list) the retrieval presets
+  // onSummary(lines) gets the GO view's lines whenever they change, and onPresets(list) the retrieval presets
   // by number and name (Card.presetList). Feed the Tracker's read in with onBytes.
   function bind(el, trk, onSummary, onPresets) {
     const card = new Card({});
@@ -490,6 +492,11 @@
     el.addEventListener("input", edited);
     el.addEventListener("change", edited);
     el.addEventListener("click", function (ev) {
+      if (ev.target.closest("summary[data-fp=more]")) {
+        ev.preventDefault(); // the card holds the fold's state, so a redraw keeps it
+        card.more = !card.more;
+        return draw();
+      }
       const b = ev.target.closest("button[data-fp]");
       if (!b) return;
       const what = b.dataset.fp;

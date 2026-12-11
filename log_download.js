@@ -3,7 +3,6 @@
  * download as the page shows it (Session). Separate from the ground station link in gs_envelope.js.
  * Wire layout is proto/trk_ble_command.yaml, trk_ble_chunk.yaml and trk_ble_status.yaml (the status states the
  * Tracker's protocol fingerprint, and the generated decoder refuses another protocol's;
- * the text-log settings are trk_ble_textlog_write.yaml and trk_ble_textlog.yaml;
  * storage's verdict on a mark copied or delete is trk_ble_verdict.yaml;
  * docs/design/board/tracker/channels.md, Log download). Browser: globalThis.LogDownload. Node: module.exports.
  * The page saves the file in the browser. It does not upload it anywhere. */
@@ -16,12 +15,9 @@
   const DATA = "8aa1c004-c0de-4b1e-9a11-58414f2d4753";
   const UNLOCK = "8aa1c005-c0de-4b1e-9a11-58414f2d4753";
   const PROFILE = "8aa1c006-c0de-4b1e-9a11-58414f2d4753"; // the flight profile (trk_ble_profile*.yaml, #778)
-  const TEXTLOG = "8aa1c007-c0de-4b1e-9a11-58414f2d4753"; // text-log settings (trk_ble_textlog*.yaml, #830)
   const VERDICT = "8aa1c008-c0de-4b1e-9a11-58414f2d4753"; // storage's verdict on a mark copied or delete (trk_ble_verdict.yaml, #1077)
   const JUDGED_POLL_MS = 200;
   const JUDGED_POLLS = 10;
-  // The page's words for the text logger's two paths, in its order (proto/trk_ble_textlog_write.yaml).
-  const TEXTLOG_PATHS = ["Bench (USB)", "Flight log"];
   const UNLOCK_POLL_MS = 200;
   const UNLOCK_POLLS = 10;
   function viewOf(buf) {
@@ -69,14 +65,6 @@
   const LOG_FLAG = bitsOf(C.fieldOf("trk_ble_status", "log_flags"));
   const ROOM = bitsOf(C.fieldOf("trk_ble_status", "room"));
   const LIST_MAX = C.fieldOf("trk_ble_status", "log_id").count;
-  // The text logger's level names by value (proto/trk_ble_textlog.yaml).
-  const TEXTLOG_LEVELS = (function () {
-    const e = C.enumOf(C.fieldOf("trk_ble_textlog", "level"));
-    const out = [];
-    Object.keys(e).forEach(function (k) { out[e[k]] = k; });
-    return out;
-  })();
-
   function parseStatus(buf, M) {
     let m;
     try {
@@ -191,36 +179,7 @@
     return name && VERDICT_WORDS[name] ? VERDICT_WORDS[name] : "answered with code " + code;
   }
 
-  // The text-log characteristic's read (proto/trk_ble_textlog.yaml): each path as the Tracker's text logger holds
-  // it, whether it refuses changes now, and the last write's answer. The page keeps nothing of its own.
-  function parseTextlog(buf, M) {
-    const C = codec(M);
-    let m;
-    try {
-      m = C.decodeWire("trk_ble_textlog", bytesOf(buf));
-    } catch (e) {
-      return { err: "not text-log settings: " + String(e.message || e) };
-    }
-    const paths = [];
-    for (let i = 0; i < TEXTLOG_PATHS.length; i++) {
-      paths.push({ enabled: m.enabled[i] !== 0, level: m.level[i], rate: m.budget_rate[i], burst: m.budget_burst[i] });
-    }
-    const flags = C.bitNames(C.fieldOf("trk_ble_textlog", "flags"), m.flags);
-    return {
-      locked: flags.indexOf("locked") >= 0, judged: flags.indexOf("judged") >= 0,
-      result: C.enumName(C.fieldOf("trk_ble_textlog", "result"), m.result), writeId: m.write_id, paths: paths,
-    };
-  }
-
-  // One path's whole setting as the phone writes it: req = {writeId, path, level, enabled, rate, burst}.
-  function encodeTextlogWrite(req, M) {
-    return codec(M).encodeWire("trk_ble_textlog_write", {
-      path: req.path, level: req.level, flags: req.enabled ? 1 : 0, pad0: 0, pad1: 0,
-      write_id: req.writeId >>> 0, budget_rate: req.rate >>> 0, budget_burst: req.burst >>> 0,
-    });
-  }
-
-  // A judged write on a Tracker characteristic (the text-log settings, the flight profile): write body once,
+  // A judged write on a Tracker characteristic (the flight profile): write body once,
   // then read until the read names this write. The characteristic holds the last write judged, so the read
   // repeats until its write_id is this write's. parse(bytes) gives {err} or {judged, writeId, ...}. Resolves
   // the parsed read, or {err}. The Tracker decides; the page only shows its answer and never resends.
@@ -236,21 +195,6 @@
       });
     }
     return Promise.resolve(write).then(function () { return read(JUDGED_POLLS); });
-  }
-
-  // Write one path's setting and read the text logger's answer (exchangeJudged).
-  function exchangeTextlog(ch, req, waitMs, M) {
-    return exchangeJudged(ch, encodeTextlogWrite(req, M), function (got) { return parseTextlog(got, M); }, req.writeId, waitMs);
-  }
-
-  // The Tracker's answer to a text-log write, as the line the page shows.
-  function textlogAnswerText(p) {
-    if (p.err) return "Text-log change not sent: " + p.err;
-    const r = p.result;
-    if (r === "applied") return "Text-log change applied.";
-    if (r === "locked") return "Refused: text-log changes are locked from arm until the rocket is unlocked.";
-    if (r === "bad_write") return "Refused: the Tracker did not accept that setting.";
-    return "The Tracker gave no answer to the text-log change.";
   }
 
   // The status flags as the reasons the page shows (proto/trk_ble_status.yaml flags). sending is a
@@ -293,8 +237,8 @@
     return o ? lead + "Log " + o.logId + " (oldest)" : "";
   }
   // The Arm check's short, in words, or "" when there is room: an open log with less erased room than an Arm needs
-  // (free_kib moves in whole steps, so comparing the KiB is exact). Shown on the Bench tab and with the GO view's hard
-  // stops (WEB.md, Pad tab).
+  // (free_kib moves in whole steps, so comparing the KiB is exact). Shown with the Tracker's logs and with the GO view's
+  // hard stops (WEB.md, Rocket: before arming).
   function roomShort(st) {
     if (!st || !(st.room & ROOM.open) || st.freeKib >= st.needKib) return "";
     return "short by " + sizeText((st.needKib - st.freeKib) * 1024) + oldestText(st, ": delete ");
@@ -335,18 +279,35 @@
   }
 
   // The one connection to the Tracker (channels.md, Log download): status notifications, the commands
-  // characteristic, data chunks and the unlock. hooks: onStatus(parsed), onChunk(parsed), onState(up, text).
+  // characteristic, data chunks and the unlock. hooks: onStatus(parsed, read), onChunk(parsed), onState(up, text, link).
+  // Each read and write is timed while it waits (pending), so the page can say when the Tracker stops answering
+  // (WEB.md, The links); the page does not ask again.
   const NAMES = [DEVICE_NAME, "HTG4-TRK"]; // the XIAO and the HT-G4 board (channels.md, The GATT layout)
   function Tracker(hooks) {
     this.hooks = hooks;
     this.dev = null;
-    this.chr = null; // { status, commands, data, unlock, textlog, profile }
+    this.chr = null; // { status, commands, data, unlock, profile, verdict }
     this.watched = null;
     this.writing = Promise.resolve();
-    this.listening = false; // listening for the known Tracker before a no-list connect
+    this.listening = false; // listening for the known Tracker before the reload's connect
+    this.pending = {}; // id -> when a read or write that has not answered was asked
+    this.asks = 0;
   }
   Tracker.prototype.connected = function () {
     return !!this.chr && !!this.dev && !!this.dev.gatt && this.dev.gatt.connected;
+  };
+  // A read or write, timed until it answers or fails.
+  Tracker.prototype.track = function (p) {
+    const self = this;
+    const id = ++this.asks;
+    this.pending[id] = Date.now();
+    const done = function () { delete self.pending[id]; };
+    return Promise.resolve(p).then(function (v) { done(); return v; }, function (e) { done(); throw e; });
+  };
+  // When the oldest read or write still waiting was asked, or 0 with none waiting.
+  Tracker.prototype.waitingSince = function () {
+    const self = this;
+    return Object.keys(this.pending).reduce(function (m, k) { return m && m < self.pending[k] ? m : self.pending[k]; }, 0);
   };
   // Chrome connects a device with no device list only once its own scan has heard it (WEB.md, Waits): listen for one
   // advertisement, up to HEARD_MS. Resolves true when heard, and at once where Chrome has no watchAdvertisements or
@@ -368,35 +329,25 @@
       dev.watchAdvertisements({ signal: stop.signal }).catch(function () { end(true); }); // as with no listening: connect
     });
   }
-  // The Tracker a connect reaches with no device list: the one this page had, else one Chrome already granted it
-  // (getDevices, after a reload). null when there is none.
-  Tracker.prototype.known = async function (bluetooth) {
-    if (this.dev && !this.dev.cable) return this.dev;
-    if (typeof bluetooth.getDevices !== "function") return null;
-    const all = await bluetooth.getDevices();
-    return all.find(function (d) { return NAMES.indexOf(d.name) >= 0; }) || null;
-  };
-  // Connect Tracker: the known Tracker with no device list, else the list. A known Tracker that is not heard throws
-  // with notHeard set; one heard that does not answer throws with noList set, so the page can offer Pair again
-  // (WEB.md, Connecting). quiet (the reload): never the list.
-  Tracker.prototype.connect = async function (bluetooth, quiet) {
-    const dev = await this.known(bluetooth);
-    if (!dev) return quiet ? null : this.pair(bluetooth);
-    if (this.listening) return null; // a second tap while listening starts no second listen
-    this.dev = dev;
-    this.hooks.onState(false, "listening for the Tracker");
+  // After a reload: the Tracker Chrome already granted this page (getDevices), once its scan has heard it, with no
+  // device list. Resolves null when there is none; a known Tracker not heard ends with the link not_heard.
+  Tracker.prototype.reconnect = async function (bluetooth) {
+    if (typeof bluetooth.getDevices !== "function" || this.listening) return null;
+    const dev = (await bluetooth.getDevices()).find(function (d) { return NAMES.indexOf(d.name) >= 0; });
+    if (!dev) return null;
+    this.hooks.onState(false, "", "listening");
     this.listening = true;
     const yes = await heard(dev);
     this.listening = false;
-    if (!yes) throw Object.assign(new Error("Tracker not heard"), { notHeard: true });
-    try {
-      return await this.open(dev);
-    } catch (e) {
-      throw Object.assign(new Error(String(e.message || e)), { noList: true });
+    if (!yes) {
+      this.hooks.onState(false, "", "not_heard");
+      return null;
     }
+    return this.open(dev);
   };
-  // Pair again: the device list, so the phone asks for the PIN when the Tracker no longer holds its pairing.
-  Tracker.prototype.pair = async function (bluetooth) {
+  // Connect Tracker: always the device list. A paired Tracker connects with no PIN; one that lost this phone's pairing
+  // asks for it (WEB.md, Connecting).
+  Tracker.prototype.connect = async function (bluetooth) {
     return this.open(await bluetooth.requestDevice({
       filters: NAMES.map(function (n) { return { name: n }; }).concat([{ services: [SERVICE] }]),
       optionalServices: [SERVICE],
@@ -411,73 +362,69 @@
     if (this.connected()) this.dev.gatt.disconnect();
     return this.open(new CableDevice(await serial.requestPort()));
   };
+  // The link is up only once the Tracker has answered the status read; until then it is connecting.
   Tracker.prototype.open = async function (dev) {
     const self = this;
     const h = this.hooks;
-    h.onState(false, "connecting to the Tracker");
-    const server = await dev.gatt.connect();
-    const svc = await server.getPrimaryService(SERVICE);
+    h.onState(false, "", "connecting");
+    const server = await this.track(dev.gatt.connect());
+    const svc = await this.track(server.getPrimaryService(SERVICE));
+    const want = function (uuid) { return self.track(svc.getCharacteristic(uuid)); };
+    const maybe = function (uuid) { return want(uuid).catch(function () { return null; }); }; // an older build has none
     const chr = {
-      status: await svc.getCharacteristic(STATUS),
-      commands: await svc.getCharacteristic(COMMANDS),
-      data: await svc.getCharacteristic(DATA),
-      unlock: await svc.getCharacteristic(UNLOCK),
-      textlog: await svc.getCharacteristic(TEXTLOG).catch(function () { return null; }), // an older build has none
-      profile: await svc.getCharacteristic(PROFILE).catch(function () { return null; }), // an older build has none
-      verdict: await svc.getCharacteristic(VERDICT).catch(function () { return null; }), // an older build has none
+      status: await want(STATUS),
+      commands: await want(COMMANDS),
+      data: await want(DATA),
+      unlock: await want(UNLOCK),
+      profile: await maybe(PROFILE),
+      verdict: await maybe(VERDICT),
     };
-    chr.status.addEventListener("characteristicvaluechanged", function (ev) { h.onStatus(parseStatus(ev.target.value)); });
+    chr.status.addEventListener("characteristicvaluechanged", function (ev) { h.onStatus(parseStatus(ev.target.value), false); });
     chr.data.addEventListener("characteristicvaluechanged", function (ev) { h.onChunk(parseChunk(ev.target.value)); });
-    await chr.status.startNotifications();
-    await chr.data.startNotifications();
+    await this.track(chr.status.startNotifications());
+    await this.track(chr.data.startNotifications());
     if (chr.verdict && h.onVerdict) {
       // Only a notify is an answer: a read at connect is an old one, so it is not taken.
       chr.verdict.addEventListener("characteristicvaluechanged", function (ev) { h.onVerdict(parseVerdict(ev.target.value)); });
-      await chr.verdict.startNotifications();
+      await this.track(chr.verdict.startNotifications());
     }
     if (this.watched !== dev) {
       this.watched = dev;
       dev.addEventListener("gattserverdisconnected", function () {
         self.chr = null;
-        h.onState(false, "Tracker disconnected");
+        self.pending = {};
+        h.onState(false, "Tracker disconnected", "idle");
       });
     }
     this.dev = dev;
     this.chr = chr;
-    h.onState(true, "connected to " + (dev.name || "the Tracker"));
-    h.onStatus(parseStatus(await chr.status.readValue()));
-    if (h.onTextlog) {
-      h.onTextlog(chr.textlog ? parseTextlog(await chr.textlog.readValue()) : { err: "this Tracker build has no text-log settings" });
-    }
+    h.onStatus(parseStatus(await this.track(chr.status.readValue())), true);
+    h.onState(true, "", "up");
     // The flight profile's read, as bytes (flight_profile.js parses it), or null on a build with none.
-    if (h.onProfile) h.onProfile(chr.profile ? bytesOf(await chr.profile.readValue()) : null);
+    if (h.onProfile) h.onProfile(chr.profile ? bytesOf(await this.track(chr.profile.readValue())) : null);
     return this.command(OP.list, 0, 0);
   };
   // One write on the commands characteristic (flags: a delete's uncopied_ok). Resolves "" when written, else the reason.
   Tracker.prototype.command = function (op, logId, offset, flags) {
     if (!this.connected()) return Promise.resolve("not connected to the Tracker");
+    const self = this;
     const ch = this.chr.commands;
     const bytes = encodeCommand(op, logId, offset, flags);
     const done = this.writing.then(function () {
-      return ch.writeValueWithResponse ? ch.writeValueWithResponse(bytes) : ch.writeValue(bytes);
+      return self.track(ch.writeValueWithResponse ? ch.writeValueWithResponse(bytes) : ch.writeValue(bytes));
     }).then(function () { return ""; }, function (e) { return String(e.message || e); });
     this.writing = done;
     return done;
   };
-  // One path's text-log setting; resolves the Tracker's answer (the parsed read) or {err}.
-  Tracker.prototype.setTextlog = function (req) {
-    if (!this.connected() || !this.chr.textlog) return Promise.resolve({ err: "not connected to the Tracker" });
-    return exchangeTextlog(this.chr.textlog, req).catch(function (e) { return { err: String(e.message || e) }; });
-  };
   // A judged write on characteristic which ("profile"): resolves the Tracker's answer (parse of the read) or {err}.
   Tracker.prototype.judged = function (which, body, parse, writeId) {
     if (!this.connected() || !this.chr[which]) return Promise.resolve({ err: "not connected to the Tracker" });
-    return exchangeJudged(this.chr[which], body, parse, writeId).catch(function (e) { return { err: String(e.message || e) }; });
+    return this.track(exchangeJudged(this.chr[which], body, parse, writeId)).catch(function (e) { return { err: String(e.message || e) }; });
   };
   // The rocket-found unlock, straight to the Tracker; resolves with its one-byte answer.
   Tracker.prototype.unlock = function () {
     if (!this.connected()) return Promise.reject(new Error("not connected to the Tracker"));
-    return exchangeUnlock(this.chr.unlock);
+    return this.track(exchangeUnlock(this.chr.unlock));
   };
 
   // ---- The cable: the USB command mode (proto/usb_frame.yaml; tracker/channels.md, The USB console) ----
@@ -805,7 +752,7 @@
     return String(t).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; });
   }
 
-  // The Tracker's log download as the page shows it (WEB.md, Bench tab; channels.md, Log download): the
+  // The Tracker's log download as the page shows it (WEB.md, The Tracker; channels.md, Log download): the
   // status and the list from the Tracker, and the page's copy of each log it has received. The page
   // decides nothing about the log; storage judges mark copied and delete. opts: timeZone, locale (tests).
   function Session(opts) {
@@ -814,9 +761,12 @@
     this.msg = opts && opts.msg; // the generated codec, for a start read from the copy (startInLog)
     this.starts = {}; // log id -> {offset, us}: the start read from the copy at that many bytes
     this.status = null;
-    this.up = false;
-    this.state = "not connected";
-    this.unanswered = false; // a connect with no device list failed: the card offers Pair again
+    this.up = false; // the Tracker answered the status read on this connection
+    this.link = "idle"; // idle | listening | connecting | up | not_heard | cant (WEB.md, The links)
+    this.state = ""; // the last link failure in words, or ""
+    this.listed = false; // a status after the list request came: only then is the log list the Tracker's answer
+    this.waiting = 0; // when the oldest read or write still waiting on the Tracker was asked (Tracker.waitingSince), or 0
+    this.cable = false; // this browser has Web Serial, so Connect by cable is offered
     this.copies = {}; // log id -> Receiver
     this.saved = {}; // log id -> bytes saved to the phone
     this.asked = 0; // the log a send runs for, until the copy has the last mark, it is stopped or refused, or a send brings nothing
@@ -828,35 +778,18 @@
     this.verdicts = {}; // log id -> the words of storage's last verdict on it
     this.deleting = 0; // the log a delete storage accepted is erasing, until it leaves the list
     this.uncopied = {}; // log id -> storage said not copied: the next delete asks, whatever the list says
-    this.textlog = null; // the Tracker's last text-log read (parseTextlog), or {err}
-    this.textDraft = {}; // path index -> what the controls hold before Set; the page's only text-log state
-    this.textNote = ""; // the Tracker's answer to the last Set
-    this.writeId = (Date.now() >>> 0) || 1; // names each text-log write; the read answers with it
   }
-  Session.prototype.setLink = function (up, text) {
+  // The link changed (Tracker hooks.onState). link names the state; up alone means up or idle (tests).
+  Session.prototype.setLink = function (up, text, link) {
     this.up = up;
-    this.state = text;
-    this.unanswered = false;
+    this.link = link || (up ? "up" : "idle");
+    this.state = text || "";
     if (!up) {
+      this.listed = false;
       this.asked = 0;
       this.boardSending = false;
       this.requested = null;
-      this.textlog = null;
-      this.textNote = "";
     }
-  };
-  // A Tracker this page knew did not answer. Chrome gives one error for a Tracker out of range and for one that
-  // removed this phone's pairing (the console's forget), so the card names both (WEB.md, Connecting).
-  Session.prototype.notAnswered = function () {
-    this.setLink(false, "The Tracker did not answer this phone. If forget was run on the rocket, this phone's pairing was " +
-      "removed there: tap Pair again and enter the PIN. Otherwise the rocket is out of range or its Bluetooth is off: " +
-      "move closer (in Retrieval, Turn on rocket Bluetooth first) and tap Connect Tracker.");
-    this.unanswered = true;
-  };
-  // A Tracker this page knew was not heard for HEARD_MS.
-  Session.prototype.notHeard = function () {
-    this.setLink(false, "Tracker not heard in " + HEARD_MS / 1000 + " s: the rocket is out of range or its Bluetooth is off. " +
-      "Move closer (in Retrieval, Turn on rocket Bluetooth first) and tap Connect Tracker.");
   };
   // Storage's verdict, notified for each mark copied or delete. It answers the request this page sent when its op and
   // log match; any other (a request from the console, a late one) is not shown. A refusal changes nothing, so this
@@ -874,46 +807,6 @@
     if (v.verdict === LOG_VERDICT.not_copied) this.uncopied[v.logId] = true;
     if (v.op === VERDICT_OP.delete && v.verdict !== LOG_VERDICT.deleting) this.deleting = 0;
   };
-  // The Tracker's text-log read, at connect and after each Set. The controls show it until the user edits them.
-  Session.prototype.onTextlog = function (p) {
-    this.textlog = p;
-    if (!p.err) this.textDraft = {};
-  };
-  // A control changed: kept as the draft, no redraw (the page re-renders only when the HTML changes).
-  Session.prototype.textlogEdit = function (path, field, value) {
-    const d = this.textDraft[path] || (this.textDraft[path] = {});
-    d[field] = value;
-  };
-  // What a path's controls show: the draft over the Tracker's setting.
-  Session.prototype.textlogShown = function (path) {
-    const have = this.textlog && !this.textlog.err ? this.textlog.paths[path] : null;
-    const d = this.textDraft[path] || {};
-    return {
-      enabled: d.enabled !== undefined ? d.enabled : have ? have.enabled : false,
-      level: d.level !== undefined ? d.level : have ? have.level : 0,
-      rate: d.rate !== undefined ? d.rate : have ? have.rate : 0,
-      burst: d.burst !== undefined ? d.burst : have ? have.burst : 0,
-    };
-  };
-  // Set on one path: the write to send, or null (and a note) when a number is not a whole byte count.
-  Session.prototype.textlogSet = function (path) {
-    const v = this.textlogShown(path);
-    const rate = Number(v.rate);
-    const burst = Number(v.burst);
-    const whole = function (n) { return Number.isInteger(n) && n >= 0 && n <= 0xffffffff; };
-    if (!(path >= 0 && path < TEXTLOG_PATHS.length) || !whole(rate) || !whole(burst)) {
-      this.textNote = "Byte budget: whole numbers of bytes, per second and for a burst.";
-      return null;
-    }
-    this.writeId = (this.writeId + 1) >>> 0 || 1;
-    this.textNote = "";
-    return { writeId: this.writeId, path: path, level: Number(v.level), enabled: !!v.enabled, rate: rate, burst: burst };
-  };
-  // The Tracker's answer to a Set: its line, and the settings it now holds.
-  Session.prototype.textlogAnswered = function (p) {
-    this.textNote = textlogAnswerText(p);
-    if (!p.err) this.onTextlog(p);
-  };
   Session.prototype.say = function (text) {
     this.note = text;
     if (typeof console !== "undefined" && console.log) console.log("log download: " + text);
@@ -922,13 +815,15 @@
     const logs = this.status ? this.status.logs : [];
     return logs.find(function (l) { return l.logId === logId; }) || null;
   };
-  Session.prototype.onStatus = function (st) {
+  // read: the status read at connect, which comes before the list request, so its log rows are not yet an answer.
+  Session.prototype.onStatus = function (st, read) {
     if (st.err) {
       this.err = "Tracker status not read: " + st.err;
       return null;
     }
     this.err = "";
     this.status = st;
+    if (!read) this.listed = true;
     // A delete storage accepted ends with the log leaving the list; a refusal changes nothing, so no status follows
     // it, and the row shows storage's verdict instead (onVerdict, #1077).
     const gone = this.deleting;
@@ -1144,60 +1039,55 @@
     if (err) this.err = "Forget other phones not sent: " + err;
     else this.note = "Other phones forgotten on the Tracker. This phone stays paired.";
   };
-  // The Bench tab's text-log card (WEB.md, Bench tab): each path's on/off, level and byte budget, one Set each.
-  // The Tracker's text logger judges the change; the page shows its answer and whether it is locked.
-  Session.prototype.textlogHtml = function () {
-    const t = this.textlog;
-    let out = '<h2>Text logs</h2>';
-    if (!t) return out + '<p class="note">Reading the text-log settings.</p>';
-    if (t.err) return out + '<p class="note bad">' + esc(t.err) + "</p>";
-    out += '<div class="card">';
-    if (t.locked) {
-      out += '<p class="note bad">Locked: the Tracker refuses text-log changes from arm until the rocket is unlocked.</p>';
-    }
-    for (let i = 0; i < TEXTLOG_PATHS.length; i++) {
-      const v = this.textlogShown(i);
-      const id = ' data-path="' + i + '"';
-      const levels = TEXTLOG_LEVELS.map(function (name, n) {
-        return '<option value="' + n + '"' + (Number(v.level) === n ? " selected" : "") + ">" + name + "</option>";
-      }).join("");
-      out += '<div class="tl"><div class="row"><span class="k">' + esc(TEXTLOG_PATHS[i]) + '</span><span class="v">' +
-        (t.paths[i].enabled ? "on" : "off") + ", " + TEXTLOG_LEVELS[t.paths[i].level] + ", " + t.paths[i].rate + " B/s, burst " +
-        t.paths[i].burst + " B</span></div>" +
-        '<div class="btns tlset"><label><input type="checkbox" data-tl="enabled"' + id + (v.enabled ? " checked" : "") + "> on</label>" +
-        '<label>level <select data-tl="level"' + id + ">" + levels + "</select></label>" +
-        '<label>B/s <input type="number" min="0" step="1" inputmode="numeric" data-tl="rate"' + id + ' value="' + esc(v.rate) + '"></label>' +
-        '<label>burst B <input type="number" min="0" step="1" inputmode="numeric" data-tl="burst"' + id + ' value="' + esc(v.burst) + '"></label>' +
-        '<button type="button" data-tl="set"' + id + ">Set</button></div></div>";
-    }
-    out += "</div>";
-    return out + (this.textNote ? '<p class="note">' + esc(this.textNote) + "</p>" : "");
+  // A read or write that has waited this long has not been answered (WEB.md, The links): the Tracker answers in
+  // milliseconds. The page says so and does not ask again.
+  const QUIET_MS = 5000;
+  // What the page can confirm about the Tracker link: cant, idle, listening, connecting, up (answering), quiet (a read
+  // or write unanswered for QUIET_MS), not_heard.
+  Session.prototype.linkState = function (nowMs) {
+    if ((this.link === "up" || this.link === "connecting") && this.waiting && nowMs - this.waiting > QUIET_MS) return "quiet";
+    return this.link;
   };
-  // The Bench tab's Tracker card as HTML. Buttons carry data-log (the action) and data-id (the log); the
-  // bond button carries data-bond.
+  const LINK_WORDS = {
+    cant: "this browser has no Bluetooth (Chrome over HTTPS)",
+    idle: "not connected",
+    listening: "listening for the Tracker",
+    connecting: "connecting",
+    up: "answering",
+    not_heard: "not heard: out of range or its Bluetooth is off (in Retrieval, Turn on rocket Bluetooth first)",
+  };
+  // The Tracker's line at the top of every screen: its state in words, and the one tap that can help.
+  Session.prototype.lineHtml = function (nowMs) {
+    const s = this.linkState(nowMs);
+    const words = s === "quiet" ? "not answering for " + Math.round((nowMs - this.waiting) / 1000) +
+      " s: out of range, or this phone needs pairing (Disconnect, then Connect and pick it)" : LINK_WORDS[s];
+    const btn = function (act, label) { return '<button type="button" data-log="' + act + '" data-id="0">' + label + "</button>"; };
+    const taps = s === "up" || s === "quiet" ? btn("disconnect", "Disconnect") :
+      s === "idle" || s === "not_heard" ? btn("connect", "Connect") + (this.cable ? btn("cable", "By cable") : "") : "";
+    return '<div class="lk lk-' + s + '"><span><b>Tracker:</b> ' + esc(words) +
+      (this.state && s !== "up" ? " · " + esc(this.state) : "") + "</span>" + taps + "</div>";
+  };
+  // The Tracker's logs as HTML. Buttons carry data-log (the action) and data-id (the log); the bond button carries
+  // data-bond. A list the Tracker has not answered shows as unanswered, never as empty.
   Session.prototype.html = function (nowMs) {
     const self = this;
     const btn = function (act, id, label, cls) {
       return '<button type="button"' + (cls ? ' class="' + cls + '"' : "") + ' data-log="' + act + '" data-id="' + id + '">' + esc(label) + "</button>";
     };
-    let out = '<h2>Tracker logs</h2><div class="card"><div class="row"><span class="k">Tracker</span><span class="v">' + esc(this.state) + "</span></div>";
-    const st = this.status;
-    if (st && this.up) {
-      out += roomLines(st).map(function (x) {
-        return '<div class="row"><span class="k">' + esc(x.k) + '</span><span class="v' + (x.kind ? " v-" + x.kind : "") + '">' + esc(x.text) + "</span></div>";
-      }).join("");
-    }
-    out += (this.up ? '<div class="btns">' + btn("disconnect", 0, "Disconnect") + "</div>" : "") + "</div>";
     if (!this.up) {
-      return out + '<div class="btns">' + btn("connect", 0, "Connect Tracker") + (this.unanswered ? btn("pair", 0, "Pair again") : "") +
-        btn("cable", 0, "Connect by cable") + "</div>" +
-        '<p class="note">A second Bluetooth link, to the rocket itself: on the pad while safe, or in Retrieval after Turn on rocket Bluetooth. ' +
-        "By cable: a USB cable from a computer running Chrome to the Tracker; no Bluetooth or Find needed.</p>";
+      return '<p class="note">Connect the Tracker for its logs, the flight profile and the unlock. Its Bluetooth is on at pad Safe, ' +
+        "or in Retrieval after Turn on rocket Bluetooth. By cable: a USB cable from a computer running Chrome.</p>";
     }
-    out += statusReasons(st ? st.flags : 0).map(function (t) { return '<p class="note bad">' + esc(t) + "</p>"; }).join("");
-    const bonds = '<h2>Paired phones</h2><div class="btns"><button type="button" class="refuse" data-bond="forget">Forget other phones</button></div>';
-    const tail = (this.note ? '<p class="note">' + esc(this.note) + "</p>" : "") + (this.err ? '<p class="note bad">' + esc(this.err) + "</p>" : "") + this.textlogHtml() + bonds;
-    if (!st || st.logs.length === 0) return out + '<p class="note">No log on the Tracker.</p>' + tail;
+    const st = this.status;
+    if (!st) return '<p class="note bad">' + esc(this.err || "The Tracker's status is not read.") + "</p>";
+    let out = '<div class="card">' + roomLines(st).map(function (x) {
+      return '<div class="row"><span class="k">' + esc(x.k) + '</span><span class="v' + (x.kind ? " v-" + x.kind : "") + '">' + esc(x.text) + "</span></div>";
+    }).join("") + "</div>";
+    out += statusReasons(st.flags).map(function (t) { return '<p class="note bad">' + esc(t) + "</p>"; }).join("");
+    const tail = (this.note ? '<p class="note">' + esc(this.note) + "</p>" : "") + (this.err ? '<p class="note bad">' + esc(this.err) + "</p>" : "") +
+      '<h2>Paired phones</h2><div class="btns"><button type="button" class="refuse" data-bond="forget">Forget other phones</button></div>';
+    if (!this.listed) return out + '<p class="note">Asked the Tracker for its logs: no answer yet.</p>' + tail;
+    if (st.logs.length === 0) return out + '<p class="note">No log on the Tracker.</p>' + tail;
     const last = st.logs.length - 1;
     out += st.logs.map(function (l, i) {
       const r = self.copies[l.logId];
@@ -1211,55 +1101,42 @@
       if (self.canMarkCopied(l.logId)) acts += btn("copied", l.logId, "Mark copied");
       if (self.canDelete(l.logId)) acts += btn("delete", l.logId, "Delete Log " + l.logId + " (oldest)", "refuse");
       const named = i === 0 ? ", newest" : i === last ? ", oldest" : "";
+      // One line of what the Tracker says, one of what this phone holds; the format and storage's answer only when
+      // they say something.
+      const says = [l.open ? "open, still being written" : closeText(l.closeReason), sizeText(l.sizeBytes),
+        l.flight ? "flight" : "no launch", l.copied ? "copied" : "not copied"].join(" · ");
       return '<div class="log' + (i === 0 ? " newest" : "") + '"><div class="row"><span class="k">Log ' + l.logId + named +
-        '</span><span class="v">' + (l.open ? "open, still being written" : closeText(l.closeReason)) + ", " + sizeText(l.sizeBytes) + "</span></div>" +
-        '<div class="row"><span class="k">Flight</span><span class="v">' + (l.flight ? "yes, it holds a launch" : "no launch in it") + "</span></div>" +
-        '<div class="row"><span class="k">Copied</span><span class="v">' + (l.copied ? "yes" : l.open ? "no, still being written" : "no") + "</span></div>" +
+        '</span><span class="v">' + esc(says) + "</span></div>" +
+        '<div class="row"><span class="k">' + esc(self.startText(l, nowMs)) + '</span><span class="v">' + esc(r ? self.copyText(l.logId) : "") + "</span></div>" +
         (foreign ? '<div class="row"><span class="k">Format</span><span class="v v-warn">' + esc(foreign) + "</span></div>" : "") +
-        '<div class="row"><span class="k">Start</span><span class="v">' + esc(self.startText(l, nowMs)) + "</span></div>" +
-        (r ? '<div class="row"><span class="k">This phone</span><span class="v">' + esc(self.copyText(l.logId)) + "</span></div>" : "") +
         (self.verdicts[l.logId] ? '<div class="row"><span class="k">Answer</span><span class="v">' + esc(self.verdicts[l.logId]) + "</span></div>" : "") +
         '<div class="btns">' + acts + "</div></div>";
     }).join("");
     return out + tail;
   };
 
-  // The page's wiring: the Bench tab's Tracker card in region el, redrawn on each change. ask(text)
-  // is the browser's confirm; onLink(up) tells the control page the Tracker link changed; more.onProfile(bytes)
-  // gets the flight profile's read at each connect (flight_profile.js); more.onRoom(text) gets the Arm check's short
-  // in words ("" with room, null with no Tracker), for the GO view's hard stops (WEB.md, Pad tab).
+  // The page's wiring: the Tracker's logs in region el, redrawn on each change, and its link line through onLine.
+  // Its buttons may sit anywhere on the page (the link line is at the top), so taps are heard on the document.
+  // onLink(up) tells the control page the Tracker link changed; more.onProfile(bytes) gets the flight profile's read at
+  // each connect (flight_profile.js); more.onRoom(text) gets the Arm check's short in words ("" with room, null with no
+  // Tracker), for the GO view's hard stops (WEB.md, Rocket: before arming); more.onLine(html) gets the link line.
   function bind(el, onLink, more) {
+    more = more || {};
     const session = new Session();
+    session.cable = typeof navigator !== "undefined" && !!navigator.serial;
+    if (typeof navigator === "undefined" || !navigator.bluetooth) session.setLink(false, "", "cant");
     let shown = "";
+    let line = "";
     const draw = function () {
+      session.waiting = tracker.waitingSince();
       const h = session.html(Date.now());
       if (h !== shown) PagePatch.patch(el, shown = h); // in place: a field keeps its focus and text (#1198)
+      const l = session.lineHtml(Date.now());
+      if (l !== line && more.onLine) more.onLine(line = l);
     };
     const room = function () {
-      if (more && more.onRoom) more.onRoom(session.up && session.status ? roomShort(session.status) : null);
+      if (more.onRoom) more.onRoom(session.up && session.status ? roomShort(session.status) : null);
     };
-    const askAgain = function (cmd) {
-      if (!cmd) return;
-      tracker.command(cmd.op, cmd.logId, cmd.offset, cmd.flags).then(function (err) {
-        if (err) session.commandFailed(cmd, err);
-        draw();
-      });
-    };
-    const tracker = new Tracker({
-      onStatus: function (st) {
-        askAgain(session.onStatus(st));
-        room();
-        draw();
-      },
-      onChunk: function (c) {
-        askAgain(session.onChunk(c));
-        draw();
-      },
-      onState: function (up, text) { session.setLink(up, text); room(); if (onLink) onLink(up); draw(); },
-      onTextlog: function (p) { session.onTextlog(p); draw(); },
-      onVerdict: function (v) { session.onVerdict(v); draw(); },
-      onProfile: more && more.onProfile,
-    });
     const run = function (cmd) {
       if (!cmd) return;
       tracker.command(cmd.op, cmd.logId, cmd.offset, cmd.flags).then(function (err) {
@@ -1267,28 +1144,25 @@
         draw();
       });
     };
-    // A text-log control edited: held as the draft. A redraw patches the card and leaves the focused field alone.
-    const edited = function (ev) {
-      const c = ev.target.closest && ev.target.closest("[data-tl]");
-      if (!c || c.dataset.tl === "set") return;
-      session.textlogEdit(Number(c.dataset.path), c.dataset.tl, c.type === "checkbox" ? c.checked : c.value);
-    };
+    const tracker = new Tracker({
+      onStatus: function (st, read) {
+        run(session.onStatus(st, read));
+        room();
+        draw();
+      },
+      onChunk: function (c) {
+        run(session.onChunk(c));
+        draw();
+      },
+      onState: function (up, text, link) { session.setLink(up, text, link); room(); if (onLink) onLink(up); draw(); },
+      onVerdict: function (v) { session.onVerdict(v); draw(); },
+      onProfile: more.onProfile,
+    });
     const failed = function (e) {
-      if (e.notHeard) session.notHeard();
-      else if (e.noList) session.notAnswered();
-      else session.setLink(false, String(e.message || e));
+      session.setLink(false, String(e.message || e), "idle");
       draw();
     };
-    el.addEventListener("input", edited);
-    el.addEventListener("change", edited);
-    el.addEventListener("click", function (ev) {
-      const set = ev.target.closest("button[data-tl]");
-      if (set) {
-        const req = session.textlogSet(Number(set.dataset.path));
-        if (req) tracker.setTextlog(req).then(function (p) { session.textlogAnswered(p); draw(); });
-        draw();
-        return;
-      }
+    document.addEventListener("click", function (ev) {
       if (ev.target.closest("button[data-bond]")) {
         if (window.confirm(forgetOthersText())) {
           const cmd = session.forgetOthers();
@@ -1300,14 +1174,10 @@
       if (!b) return;
       const id = Number(b.dataset.id);
       const act = b.dataset.log;
-      if (act === "connect" || act === "pair") {
-        if (!navigator.bluetooth) session.setLink(false, "no Web Bluetooth (need Chrome, HTTPS)");
-        else (act === "pair" ? tracker.pair(navigator.bluetooth) : tracker.connect(navigator.bluetooth)).catch(failed);
-      } else if (act === "disconnect") tracker.disconnect();
-      else if (act === "cable") {
-        if (!navigator.serial) session.setLink(false, "no Web Serial (need Chrome on a computer)");
-        else tracker.connectCable(navigator.serial).catch(function (e) { session.setLink(false, String(e.message || e)); draw(); });
-      } else if (act === "download") run(session.download(id));
+      if (act === "connect") tracker.connect(navigator.bluetooth).catch(failed);
+      else if (act === "disconnect") tracker.disconnect();
+      else if (act === "cable") tracker.connectCable(navigator.serial).catch(failed);
+      else if (act === "download") run(session.download(id));
       else if (act === "stop") run(session.stop());
       else if (act === "copied") run(session.markCopied(id));
       else if (act === "delete") {
@@ -1329,7 +1199,7 @@
     draw();
     // After a reload: the Tracker Chrome already granted this page, with no device list (WEB.md, Connecting).
     const reconnect = function () {
-      if (navigator.bluetooth) tracker.connect(navigator.bluetooth, true).catch(failed);
+      if (navigator.bluetooth) tracker.reconnect(navigator.bluetooth).catch(failed);
     };
     return { session: session, tracker: tracker, draw: draw, reconnect: reconnect };
   }
@@ -1343,17 +1213,13 @@
     UNLOCK: UNLOCK,
     VERDICT: VERDICT,
     encodeUnlock: encodeUnlock,
-    TEXTLOG: TEXTLOG,
     PROFILE: PROFILE,
     exchangeJudged: exchangeJudged,
-    parseTextlog: parseTextlog,
-    encodeTextlogWrite: encodeTextlogWrite,
-    exchangeTextlog: exchangeTextlog,
-    textlogAnswerText: textlogAnswerText,
     reviewAddress: reviewAddress,
     exchangeUnlock: exchangeUnlock,
     heard: heard,
     HEARD_MS: HEARD_MS,
+    QUIET_MS: QUIET_MS,
     CABLE_KEEPALIVE_MS: CABLE_KEEPALIVE_MS,
     encodeUsbFrame: encodeUsbFrame,
     UsbReader: UsbReader,

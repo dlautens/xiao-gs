@@ -6,7 +6,7 @@
   <title>HT-G4 ground station</title>
   <!-- Which ht-g4 commit this page was mirrored from. tools/web-mirror.sh stamps it (tools/web-stamp.py); a local
        copy keeps "dev". -->
-  <meta name="htg4-page" content="646f19f">
+  <meta name="htg4-page" content="f18696cc">
   <!-- The phone page: a viewer. Used outdoors on an Android phone in Chrome,
        often one-handed, so type is large, tap targets are at least 48 px, and every colour also
        carries a word or an icon. Self-contained: it loads only the scripts beside it. -->
@@ -34,7 +34,6 @@
     .restored { font-size: 17px; font-weight: 700; }
     .linkline { display: flex; margin-top: 6px; font-weight: 600; }
     .linkline .ic { margin-top: .08em; }
-    #btn { display: block; width: calc(100% - 32px); margin: 8px 16px 0; }
     .banner { margin: 8px 16px 0; padding: 6px 8px; border-radius: 12px; text-align: center; font-weight: 900; line-height: 1.15; }
     .b-sim { background: var(--sim); color: #fff; font-size: 34px; letter-spacing: .3em; text-indent: .3em; }
     .b-fault, .b-notice { color: #fff; font-size: 20px; text-align: left; padding: 8px 12px; }
@@ -44,7 +43,12 @@
     .b-fault .ic, .b-notice .ic { width: 30px; height: 30px; }
     .b-fault .reason, .b-notice .reason { font-size: 18px; font-weight: 700; margin: 2px 0 0 40px; }
     main { padding: 0 16px 8px; }
-    .view { display: none; } .view.on { display: block; }
+    /* Each link's line under the band: its state in words and the one tap that helps (WEB.md, The links). */
+    .lk { display: flex; align-items: center; gap: 10px; margin: 6px 16px 0; padding: 4px 4px 4px 12px; border-radius: 12px;
+      background: var(--card); border-left: 8px solid var(--armed); font-size: 16px; }
+    .lk span { flex: 1; } .lk button { padding: 0 16px; }
+    .lk-answering, .lk-up { border-color: var(--safe); }
+    .lk-connecting, .lk-listening { border-color: var(--flight); }
     h2 { font-size: 14px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); margin: 14px 4px 6px; font-weight: 700; }
     .count { display: inline-block; min-width: 1.6em; text-align: center; border-radius: 1em; padding: 0 .4em; margin-left: .3em; background: var(--ink); color: #fff; }
     .card { background: var(--card); border-radius: 12px; overflow: hidden; }
@@ -85,265 +89,80 @@
     .note.bad { color: var(--armed); font-weight: 700; }
     .log { background: var(--card); border-radius: 12px; margin-top: 8px; padding-bottom: 8px; border-left: 8px solid var(--line); }
     .log.newest { border-left-color: var(--ink); } .log .btns { padding: 0 10px; }
-    .tl .tlset { padding: 0 14px 10px; align-items: center; } .tl label { color: var(--dim); font-size: 15px; }
-    .tl input[type=number] { width: 6.5em; font: inherit; } .tl select { font: inherit; }
     .fp { display: flex; flex-direction: column; gap: 10px; padding: 10px 14px 12px; }
     .fp label { display: flex; flex-direction: column; gap: 4px; color: var(--dim); font-size: 15px; }
     .fp input, .fp select { font: inherit; color: var(--ink); min-height: 44px; max-width: 100%; box-sizing: border-box; }
+    .fp summary { min-height: 48px; display: flex; align-items: center; font-weight: 700; color: var(--ink); cursor: pointer; }
+    .fp details label { margin-top: 10px; }
     .fpstd { padding-bottom: 10px; } .fpstd .btns { padding: 0 14px; }
     .links, .btns { display: flex; flex-wrap: wrap; gap: 8px; padding: 9px 14px; }
     .btns { padding: 0; margin-top: 8px; }
-    #pkt .row { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 14px; padding: 5px 14px; }
     #tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 3; display: flex; gap: 4px; padding: 6px 8px; background: var(--card);
       border-top: 1px solid #cfcabf; }
     #tabs button { flex: 1; background: none; color: var(--dim); padding: 0; font-weight: 700; border-radius: 24px; }
     #tabs button.on { background: var(--ink); color: #fff; }
+    .view { display: none; } .view.on { display: block; }
   </style>
 </head>
 <body>
   <div id="top">
     <div id="r-head"></div>
-    <button id="btn" type="button">Connect ground station</button>
+    <div id="r-gsLine"></div>
+    <div id="r-trkLine"></div>
     <div id="r-banners"></div>
   </div>
   <main>
-    <section class="view" id="v-pad">
-      <div id="r-padLink"></div>
-      <div id="r-padMain"></div>
-    </section>
-    <section class="view" id="v-flight"><div id="r-flight"></div></section>
-    <section class="view" id="v-bench">
-      <div id="r-bench"></div>
-      <div id="tracker"></div>
-      <div id="profile"></div>
+    <section class="view" id="v-rocket"><div id="r-rocket"></div></section>
+    <section class="view" id="v-tracker">
+      <h2>Logs</h2>
+      <div id="r-tracker"></div>
+      <div id="r-profile"></div>
       <div class="btns"><a class="btn" href="flight_review.html">Review a saved flight</a></div>
-      <h2>Packet fields</h2>
-      <div class="card" id="pkt"><div class="row"><span class="k">Packet</span><span class="v">no packet</span></div></div>
     </section>
-    <section class="view" id="v-link">
-      <h2>Link details</h2>
-      <div class="card" id="link"></div>
-      <div id="r-bonds"></div>
-      <div id="r-err"></div>
-      <p class="note">Ground station Bluetooth: <span id="st">idle</span></p>
-      <p class="note">Chrome on Android over HTTPS. Web Bluetooth to the Heltec ground station (XIAO-GS).</p>
+    <section class="view" id="v-links">
+      <h2>Ground station link</h2>
+      <div id="r-link"></div>
+      <div id="r-sim"></div>
     </section>
   </main>
   <p class="note" id="r-build"></p>
   <nav id="tabs">
-    <button type="button" data-view="pad">Pad</button>
-    <button type="button" data-view="flight">Flight</button>
-    <button type="button" data-view="bench">Bench</button>
-    <button type="button" data-view="link">Link</button>
+    <button type="button" data-view="rocket">Rocket</button>
+    <button type="button" data-view="tracker">Tracker</button>
+    <button type="button" data-view="links">Links</button>
   </nav>
   <!-- Generated codec (proto/gen/htg4_msg.js), the in-place redraw (patch.js), the ground station link and viewer (gs_envelope.js),
-       the Tracker link and log download (log_download.js) and the flight profile (flight_profile.js),
+       the Tracker link and log download (log_download.js), the flight profile (flight_profile.js) and the wiring (page.js),
        served beside this page. -->
-  <script src="htg4_msg.js?v=646f19f"></script>
-  <script src="patch.js?v=646f19f"></script>
-  <script src="gs_envelope.js?v=646f19f"></script>
-  <script src="log_download.js?v=646f19f"></script>
-  <script src="flight_profile.js?v=646f19f"></script>
-<script>
-(function () {
-  "use strict";
-  /* Same UUIDs as firmware/apps/gs/main/gs_ble.hpp (and xiao-tracker ui_ble.h). */
-  const SVC = "8aa1a001-c0de-4b1e-9a11-58414f2d4753";
-  const DOWN = "8aa1a002-c0de-4b1e-9a11-58414f2d4753";
-  const UP = "8aa1a003-c0de-4b1e-9a11-58414f2d4753"; // requests, phone time and location (apps/gs/README.md "Command contract")
-  const $ = function (id) { return document.getElementById(id); };
-  let viewer = new GsEnvelope.Viewer(HTG4Msg);
-  viewer.pageStamp = document.querySelector('meta[name="htg4-page"]').content;
-  let now = function () { return Date.now(); };
-  const REGION = { pkt: "pkt", link: "link" }; // the other regions are r-<name>
-  const shown = {};
-
-  // Patches a region in place when its text changed (patch.js), so a button stays under a finger and a field keeps
-  // what is typed in it (WEB.md, How it runs: Redraws keep his place).
-  function draw() {
-    const r = viewer.regions(now());
-    Object.keys(r).forEach(function (k) {
-      if (shown[k] === r[k]) return;
-      shown[k] = r[k];
-      PagePatch.patch($(REGION[k] || "r-" + k), r[k]);
-    });
-    GsEnvelope.VIEWS.forEach(function (v) {
-      $("v-" + v).classList.toggle("on", v === viewer.view);
-    });
-    document.querySelectorAll("#tabs button").forEach(function (b) {
-      const on = b.dataset.view === viewer.view;
-      b.classList.toggle("on", on);
-      if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
-    });
-    $("btn").hidden = viewer.ble === "connected" || viewer.ble === "connecting";
-  }
-
-  function setSt(t, ble) {
-    $("st").textContent = t;
-    if (ble) viewer.setBle(ble);
-    draw();
-  }
-
-  const gs = new GsEnvelope.GsLink(HTG4Msg, { svc: SVC, down: DOWN, up: UP }, {
-    onEnvelope: function (env) { viewer.onEnvelope(env, now()); draw(); },
-    onState: setSt,
-    now: function () { return Date.now(); },
-  });
-  // The Tracker card on the Bench tab: its own Bluetooth link, for the logs, the unlock and the flight profile.
-  let prof = null;
-  const trk = LogDownload.bind($("tracker"), function (up) { viewer.setTracker(up); if (prof) prof.draw(); draw(); },
-    { onProfile: function (bytes) { if (prof) prof.onBytes(bytes); },
-      onRoom: function (text) { viewer.setRoom(text); draw(); } });
-  // The flight-profile card under it; its summary goes to the Pad tab (WEB.md, Pad tab before arming).
-  prof = FlightProfile.bind($("profile"), trk, function (lines) { viewer.setProfile(lines); draw(); },
-    function (list) { viewer.setPresets(list); draw(); });
-
-  // The phone's location for the ground station's distance and bearing (WEB.md, Location). Denied or
-  // unavailable: nothing is sent, and the ground station shows "no phone fix".
-  if (navigator.geolocation) {
-    navigator.geolocation.watchPosition(function (pos) { gs.fix.update(pos); }, function () { /* nothing to send */ },
-      { enableHighAccuracy: true });
-  }
-
-  // The selected view is the page's own state, kept in the address (#flight) so a reload keeps
-  // it. Only a tab tap changes it.
-  $("tabs").addEventListener("click", function (ev) {
-    const b = ev.target.closest("button[data-view]");
-    if (!b) return;
-    viewer.selectView(b.dataset.view);
-    history.replaceState(null, "", "#" + viewer.view);
-    window.scrollTo(0, 0);
-    draw();
-  });
-  viewer.selectView(location.hash.slice(1));
-
-  // The page's own byte for a tap (1-255). The relay echoes it, so the page knows its own tap.
-  function tapByte() {
-    const b = new Uint8Array(1);
-    do { crypto.getRandomValues(b); } while (b[0] === 0);
-    return b[0];
-  }
-
-  // A tap on a page button: one request, or a change to what the page shows (the Arm confirm step,
-  // the unlock confirm step). The unlock goes straight to the Tracker, not the ground station.
-  // Forget all but this one, on the ground station only: asks first, then one up write (#762).
-  document.addEventListener("click", function (ev) {
-    if (!ev.target.closest("button[data-gsbond]")) return;
-    if (!window.confirm(GsEnvelope.forgetOthersText())) return;
-    gs.forgetOthers().then(function (err) { viewer.forgotOthers(err); draw(); });
-  });
-  document.addEventListener("click", function (ev) {
-    const b = ev.target.closest("button[data-press]");
-    if (!b) return;
-    const intent = viewer.press(b.dataset.press, b.dataset.arg, new Date().toLocaleTimeString(), tapByte());
-    draw();
-    if (!intent) return;
-    if (intent.tracker === "unlock") {
-      trk.tracker.unlock().then(function (answer) { viewer.noteUnlock(answer); draw(); },
-        function (e) { viewer.sent(String(e.message || e)); draw(); });
-      return;
-    }
-    gs.request(intent).then(function (err) { viewer.sent(err); draw(); });
-  });
-
-  // Once a second: ages count up, the keepalive goes when it is due, and the location when one is due.
-  // A page in the background sends no keepalive (PG-3); a closed page sends nothing.
-  function tick() {
-    if (viewer.keepaliveDue(now(), document.visibilityState === "visible")) {
-      gs.request(viewer.keepaliveIntent(now(), tapByte())).then(function (err) { viewer.keepaliveSent(err); draw(); });
-    }
-    gs.tick(Date.now());
-    draw();
-    trk.draw();
-    prof.draw();
-  }
-  document.addEventListener("visibilitychange", tick);
-
-  function hilTestMode() {
-    const host = location.hostname;
-    if (host !== "127.0.0.1" && host !== "localhost") return false;
-    return new URLSearchParams(location.search).get("hil") === "1";
-  }
-
-  // A ground station this page was granted before (Chrome's getDevices), or null.
-  async function granted() {
-    if (!navigator.bluetooth || typeof navigator.bluetooth.getDevices !== "function") return null;
-    const devices = await navigator.bluetooth.getDevices();
-    return devices.find(function (d) { return d.name === "XIAO-GS"; }) || null;
-  }
-
-  // A known ground station, once Chrome's scan has heard it (WEB.md, Waits); else the button says so.
-  async function openHeard(dev) {
-    setSt("listening for the ground station", "connecting");
-    if (await LogDownload.heard(dev)) return gs.open(dev);
-    setSt("ground station not heard in " + LogDownload.HEARD_MS / 1000 + " s: out of range or off. Tap Connect to listen again.", "idle");
-  }
-
-  async function connect() {
-    if (!navigator.bluetooth) {
-      setSt("no Web Bluetooth (need Chrome, HTTPS)", "idle");
-      return;
-    }
-    try {
-      if (hilTestMode()) {
-        const wanted = new URLSearchParams(location.search).get("ble_name") || "";
-        if (!wanted) {
-          setSt("test mode: no device name", "idle");
-          return;
-        }
-        if (typeof navigator.bluetooth.getDevices !== "function") {
-          setSt("test mode: no getDevices", "idle");
-          return;
-        }
-        setSt("test mode");
-        const devices = await navigator.bluetooth.getDevices();
-        const dev = devices.find(function (d) { return d.name === wanted; });
-        if (!dev) {
-          setSt("test mode: " + wanted + " is not granted", "idle");
-          return;
-        }
-        await gs.open(dev);
-        return;
-      }
-      // The ground station picked before, or one Chrome already granted this page: no device list.
-      const known = gs.dev || await granted();
-      if (known) {
-        await openHeard(known);
-        return;
-      }
-      setSt("picker...");
-      const dev = await navigator.bluetooth.requestDevice({
-        filters: [{ name: "XIAO-GS" }, { services: [SVC] }],
-        optionalServices: [SVC],
+  <script src="htg4_msg.js?v=f18696cc"></script>
+  <script src="patch.js?v=f18696cc"></script>
+  <script src="gs_envelope.js?v=f18696cc"></script>
+  <script src="log_download.js?v=f18696cc"></script>
+  <script src="flight_profile.js?v=f18696cc"></script>
+  <script src="page.js?v=f18696cc"></script>
+  <script>
+  // Layout: three tabs. The selected tab is the page's own state, kept in the address (#tracker) so a reload keeps it;
+  // only a tab tap changes it.
+  (function () {
+    "use strict";
+    const views = ["rocket", "tracker", "links"];
+    function show(name) {
+      const on = views.indexOf(name) >= 0 ? name : "rocket";
+      views.forEach(function (v) { document.getElementById("v-" + v).classList.toggle("on", v === on); });
+      document.querySelectorAll("#tabs button").forEach(function (b) {
+        b.classList.toggle("on", b.dataset.view === on);
+        if (b.dataset.view === on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
       });
-      await gs.open(dev);
-    } catch (e) {
-      setSt(String(e), "idle");
+      return on;
     }
-  }
-
-  $("btn").addEventListener("click", connect);
-  // After a reload, reconnect on its own where Chrome allows; otherwise the button is one tap, no list.
-  if (!hilTestMode()) {
-    granted().then(function (dev) { if (dev) return openHeard(dev); }).catch(function (e) { setSt(String(e.message || e), "idle"); });
-    trk.reconnect();
-  }
-  const ticking = setInterval(tick, 1000);
-  draw();
-  // Test hook (firmware/tests/web/look_web_page.js): show a prepared viewer, Tracker card and flight-profile
-  // card (profile: {card, link}) at a fixed time, with no radio. The selected view stays the page's own.
-  window.GsPageTest = {
-    show: function (v, atMs, session, profile) {
-      clearInterval(ticking); // a prepared state stays as shown
-      v.view = viewer.view;
-      viewer = v;
-      now = function () { return atMs; };
-      draw();
-      $("tracker").innerHTML = (session || new LogDownload.Session()).html(atMs);
-      $("profile").innerHTML = profile ? profile.card.html(profile.link) : "";
-    },
-  };
-})();
-</script>
+    document.getElementById("tabs").addEventListener("click", function (ev) {
+      const b = ev.target.closest("button[data-view]");
+      if (!b) return;
+      history.replaceState(null, "", "#" + show(b.dataset.view));
+      window.scrollTo(0, 0);
+    });
+    show(location.hash.slice(1));
+  })();
+  </script>
 </body>
 </html>

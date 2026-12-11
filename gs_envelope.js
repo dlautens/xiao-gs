@@ -324,13 +324,12 @@
   };
 
   // ---- Page viewer ----
-  // The page is a viewer and a sender. It keeps the selected view, the last tap, the Arm confirm
-  // step and its keepalive timer, and decides nothing: every line
-  // below is a field of the last packet, envelope or command report put into words. A tap becomes
-  // one intent; the relay holds, signs and retries it, and the rocket decides. A view
-  // changes only in selectView(), which the page calls from a tab tap, so the screen does not
-  // change under the operator's finger.
-  const VIEWS = ["pad", "flight", "bench", "link"];
+  // The page is a viewer and a sender. It keeps the last tap, the Arm confirm step and its keepalive timer, and
+  // decides nothing: every line below is a field of the last packet, envelope or command report put into words. A
+  // tap becomes one intent; the relay holds, signs and retries it, and the rocket decides.
+  // The ground station sends its command report about once a second (GS.md, Outputs), so a link that brings
+  // nothing for this long is not answering (WEB.md, The links).
+  const GS_QUIET_MS = 3000;
   // The link is weak below this SNR (WEB.md, What David sees and taps): within 5 dB of SF10's demodulation limit.
   const WEAK_SNR_DB = -10;
   const INT32_MIN = -2147483648;
@@ -457,7 +456,7 @@
   // log), so a full Tracker (a brownout loop on the pad fills the 8) needs a delete, and then a power-cycle into Safe.
   // Said on the hard stop, so it isn't a surprise at the pad.
   const NO_LOG_WHY = "A log opens only at a power-up, with room for it: if the Tracker is full, delete its oldest log " +
-    "on the Bench tab; then power the Tracker off and on in Safe, then Arm.";
+    "from the Tracker screen; then power the Tracker off and on in Safe, then Arm.";
   const ICON = {
     ok: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5l5 5L20 6.5" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     warn: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3L22.5 21h-21z" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round"/><path d="M12 10v5M12 17.6v.4" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/></svg>',
@@ -511,7 +510,6 @@
     this.wire = Msg.TABLE.wire.find(function (l) { return l.name === "lora_packet"; });
     this.loss = new LossCounter();
     this.repeats = new RepeatFilter();
-    this.view = "pad"; // kept by the page, with the tap and keepalive state below
     this.lastTap = null; // { label, time, tap, status: confirm | cancelled | sending | sent | not_sent, error }
     this.confirmArm = false; // the confirm step before Arm
     this.confirmUnlock = false; // the confirm step before the rocket-found unlock (#308)
@@ -519,7 +517,11 @@
     this.cmd = null; // last type 3 command report
     this.cmdAtMs = 0;
     this.outcome = { key: "", state: null }; // rocket state when an outcome was first shown
-    this.ble = "idle"; // idle | connecting | connected | disconnected
+    this.ble = "idle"; // idle | connecting | connected | disconnected | not_heard | cant (GsLink and the page)
+    this.bleText = ""; // the last connect failure in words, shown on the link line
+    this.bleAtMs = 0; // when ble last changed
+    this.heardMs = 0; // when the ground station last sent anything
+    this.heard = false; // it has sent something on this connection
     this.env = null; // last good envelope
     this.envAtMs = 0;
     this.fresh = false;
@@ -543,11 +545,6 @@
     const set = {};
     if (this.pkt) this.Msg.bitNames(this.field(name), this.pkt[name]).forEach(function (b) { set[b] = true; });
     return set;
-  };
-  // The only place the view changes. Called from a tab tap.
-  Viewer.prototype.selectView = function (name) {
-    if (VIEWS.indexOf(name) >= 0) this.view = name;
-    return this.view;
   };
   // A tap on a page button. Returns the intent to write ({ cmd, code, tap } for the ground station,
   // { tracker: "unlock", tap } for the Tracker), or null
@@ -601,7 +598,7 @@
       // no part in it (channels.md, Unlock). flight judges it.
       if (!this.tracker) {
         tap.status = "not_sent";
-        tap.error = "connect to the Tracker on the Bench tab first";
+        tap.error = "connect the Tracker first";
       } else {
         intent = { tracker: "unlock" };
       }
@@ -672,19 +669,54 @@
     return { cmd: "keepalive", tap: tapByte };
   };
   Viewer.prototype.keepaliveSent = function (err) { this.keepalive.error = err || ""; };
-  Viewer.prototype.setBle = function (s) { this.ble = s; };
+  // The ground station link's own state, from GsLink and the page; text is a failure in words, or "".
+  Viewer.prototype.setBle = function (s, nowMs, text) {
+    if (s !== this.ble) this.heard = false;
+    this.ble = s;
+    this.bleAtMs = nowMs || 0;
+    this.bleText = text || "";
+  };
+  // What the page can confirm about the ground station link (WEB.md, The links): cant, idle, connecting, answering,
+  // quiet (connected, nothing for GS_QUIET_MS), not_heard. Answering needs something heard on this connection.
+  Viewer.prototype.gsLink = function (nowMs) {
+    if (this.ble !== "connected") return this.ble === "disconnected" ? "idle" : this.ble;
+    if (nowMs - (this.heard ? this.heardMs : this.bleAtMs) <= GS_QUIET_MS) return this.heard ? "answering" : "connecting";
+    return "quiet";
+  };
+  const LINK_WORDS = {
+    cant: "this browser has no Bluetooth (Chrome over HTTPS)",
+    idle: "not connected",
+    connecting: "connecting",
+    answering: "answering",
+    not_heard: "not heard: out of range or off",
+  };
+  // The ground station's link as a row of the link cards.
+  Viewer.prototype.gsRow = function (nowMs) {
+    const s = this.gsLink(nowMs);
+    return row("Ground station", LINK_WORDS[s] || "not answering", s === "answering" ? "ok" : "stop");
+  };
+  // The ground station's line at the top of every screen: its state in words, and Connect when a tap can help.
+  Viewer.prototype.gsLineHtml = function (nowMs) {
+    const s = this.gsLink(nowMs);
+    const words = s === "quiet" ? "not answering for " + ageText((nowMs - (this.heard ? this.heardMs : this.bleAtMs)) / 1000) +
+      ": out of range, or this phone needs pairing (Connect, then pick it)" : LINK_WORDS[s];
+    const tap = s === "idle" || s === "not_heard" || s === "quiet";
+    return '<div class="lk lk-' + s + '"><span><b>Ground station:</b> ' + esc(words) +
+      (this.bleText && s !== "answering" ? " · " + esc(this.bleText) : "") + "</span>" +
+      (tap ? '<button type="button" data-link="gs">Connect</button>' : "") + "</div>";
+  };
   Viewer.prototype.setTracker = function (up) { this.tracker = !!up; };
   // The Arm check's short in words from the Tracker's status ("short by 1.2 MiB: delete Log 4 (oldest)"), "" with room,
   // or null with no Tracker connected (log_download.js roomShort). The packet carries only the item, so the GO view
-  // names what to delete from here (WEB.md, Pad tab; storage.md, Room and the Arm check).
+  // names what to delete from here (WEB.md, Rocket; storage.md, Room and the Arm check).
   Viewer.prototype.setRoom = function (text) { this.room = text === undefined ? null : text; };
-  // The flight profile's Pad lines, {profile, guide}, read from the Tracker while it is connected (WEB.md, Pad tab).
+  // The flight profile's Pad lines, {profile, guide}, read from the Tracker while it is connected (WEB.md, Rocket).
   Viewer.prototype.setProfile = function (lines) { this.profile = lines || null; };
   // The retrieval presets by number and name, from the flight profile the page read from the Tracker on the
   // pad, or the one it last saved there (flight_profile.js presetList; #328). The ground station link carries
   // no names, so the preset buttons wait for them.
   Viewer.prototype.setPresets = function (list) { this.presets = list || []; };
-  // The Pad tab's flight-profile rows: the packet does not carry the profile, so they come from the Tracker.
+  // The GO view's flight-profile rows: the packet does not carry the profile, so they come from the Tracker.
   Viewer.prototype.profileRows = function () {
     const f = this.profile;
     if (!f) return row("Flight profile", "Tracker not connected: profile not read");
@@ -692,6 +724,8 @@
   };
   Viewer.prototype.onEnvelope = function (env, nowMs) {
     this.err = "";
+    this.heardMs = nowMs;
+    this.heard = true;
     if (env.last) {
       this.onLast(env.last);
       return;
@@ -984,9 +1018,16 @@
     return card(this.isGo() ? "1. Link" : "Link",
       row("Last packet", ln.age === null ? "none yet" : ageText(ln.age) + " ago" + (ln.stale ? ", stale" : ""), ln.age !== null && !ln.stale ? "ok" : "stop") +
       row("Signal", e && ln.age !== null ? "SNR " + e.snrDb.toFixed(1) + " dB, " + (ln.weak ? "weak" : "good") : "unknown", e && ln.age !== null ? (ln.weak ? "warn" : "ok") : "") +
-      row("Bluetooth", ln.bleUp ? "connected" : "not connected", ln.bleUp ? "ok" : "stop"));
+      this.gsRow(nowMs));
   };
-  // The GO view is what the Pad tab shows before arming.
+  // The pad's position and fix, as the flight shows them, so the fix is seen before arming.
+  Viewer.prototype.padFixRows = function (p, fl) {
+    if (!p) return "";
+    const pos = this.posText();
+    return row(this.posLabel(fl), pos ? pos.replace(",", ", ") : "no fix seen yet", pos && fl.fix_stale ? "warn" : "") +
+      row("GPS", this.gpsText(), fl.gps_valid ? "ok" : "warn");
+  };
+  // The GO view is what the Rocket screen shows before arming.
   Viewer.prototype.isGo = function () {
     const ph = this.rocketState().state;
     return ph === null || ph === "boot" || ph === "safe";
@@ -1075,11 +1116,11 @@
       const count = function (list) { return p && !w.noData ? list.length : undefined; };
       // The one Arm check: how much is short and the oldest log to delete, from the Tracker when it is connected.
       const roomWhy = this.room ? "Tracker: " + this.room : this.room === "" ? "Tracker: room enough now; the rocket's next packet will say" :
-        "Connect the Tracker on the Bench tab to see how much is short and which log to delete";
+        "Connect the Tracker to see how much is short and which log to delete";
       return old + card("2. Rocket",
         row("State", st.text) +
         row("Retrieval latch", p ? (fl.retrieval_latch ? "ON" : "off") : "unknown", fl.retrieval_latch ? "warn" : "") +
-        row("Sim mode", p ? (fl.sim ? "ON" : "off") : "unknown", fl.sim ? "warn" : "") + this.profileRows()) +
+        row("Sim mode", p ? (fl.sim ? "ON" : "off") : "unknown", fl.sim ? "warn" : "") + this.padFixRows(p, fl) + this.profileRows()) +
         card("3. Hard stops", "", count(w.hard)) +
         (w.hard.map(function (h) {
           return '<div class="item stop">' + ICON.stop + '<span class="name">' + esc(h.name) + '</span><span class="tag">blocks arming</span></div>' +
@@ -1124,8 +1165,12 @@
           row("Keepalive", this.keepaliveText(nowMs), this.keepalive.error ? "warn" : "")) +
         '<button type="button" class="big" data-press="disarm">Disarm</button>' + this.lastTapHtml();
     }
-    return old + card("Rocket", row("State", st.text)) +
-      '<p class="note">The rocket is off the pad. Altitude, position and retrieval are on the Flight tab.</p>' + this.lastTapHtml();
+    return this.flightHtml();
+  };
+  // The rocket's screen follows its state: the GO view before arming, armed on the pad, then flight and retrieval.
+  Viewer.prototype.rocketHtml = function (nowMs) {
+    const st = this.rocketState().state;
+    return (this.isGo() || st === "armed" ? this.padLinkHtml(nowMs) : "") + this.padMainHtml(nowMs);
   };
   // The rocket's own estimate rows: nav's height above the pad, its vertical speed, the peak so far and nav's
   // health. They come from nav, not the GPS fix, so they stay while gps_valid is clear.
@@ -1202,7 +1247,7 @@
     if (st.state !== "retrieval" && !fl.retrieval_latch) return "";
     return card("Find", "") +
       '<button type="button" class="big" data-press="find-ble">Turn on rocket Bluetooth</button>' +
-      '<p class="note">Then connect to the Tracker from the Bench tab within a minute. Its Bluetooth goes off again when idle; tap again to restart it.</p>' +
+      '<p class="note">Then connect the Tracker within a minute. Its Bluetooth goes off again when idle; tap again to restart it.</p>' +
       '<button type="button" class="big" data-press="find-beeper">Beep</button>' +
       this.unlockHtml() + this.lastTapHtml();
   };
@@ -1215,7 +1260,7 @@
       '<p class="note">' + (st.state === "retrieval" ? "Changes how the rocket beacons now." : "Changes how the rocket beacons after landing.") + "</p>" +
       (this.presets.length ? this.presets.map(function (x) {
         return '<button type="button" class="big" data-press="profile" data-arg="' + x.number + '">Use preset: ' + esc(x.label) + "</button>";
-      }).join("") : '<p class="note">The preset names come from the Tracker. Connect to it once on the pad (Bench tab) to read them.</p>') + (st.state === "retrieval" ? "" : this.lastTapHtml());
+      }).join("") : '<p class="note">The preset names come from the Tracker. Connect it once on the pad to read them.</p>') + (st.state === "retrieval" ? "" : this.lastTapHtml());
   };
   // Rocket found, unlock (#308). The first tap asks for a confirm. Confirm is the only tap that
   // returns an intent, and that intent is for the Tracker, never the ground station.
@@ -1226,44 +1271,28 @@
     }
     return '<button type="button" class="big" data-press="unlock">Rocket found, unlock</button>';
   };
-  Viewer.prototype.benchHtml = function () {
-    const p = this.pkt;
-    if (!p) return card("Sim", row("Rocket", "no packet yet"));
+  // Sim: one button, the opposite of what the last packet says; none before a packet.
+  Viewer.prototype.simHtml = function () {
+    if (!this.pkt) return card("Sim", row("Sim mode", "no packet yet"));
     const fl = this.bits("flags");
-    return card("Sim", row("Sim mode", fl.sim ? "ON" : "off", fl.sim ? "warn" : "") + row("Locked out", chList(this.field("pyro_locked"), this.bits("pyro_locked")))) +
-      '<div class="btns"><button type="button" data-press="sim-on">Sim on</button><button type="button" data-press="sim-off">Sim off</button></div>' +
+    return card("Sim", row("Sim mode", (fl.sim ? "ON" : "off") + ", pyro locked out: " + chList(this.field("pyro_locked"), this.bits("pyro_locked")), fl.sim ? "warn" : "")) +
+      '<div class="btns"><button type="button" data-press="' + (fl.sim ? "sim-off" : "sim-on") + '">' + (fl.sim ? "Sim off" : "Sim on") + "</button></div>" +
       '<p class="note">The rocket takes sim on and off only at pad safe.</p>' + this.lastTapHtml();
-  };
-  Viewer.prototype.pktHtml = function () {
-    const p = this.pkt;
-    const Msg = this.Msg;
-    if (!p) return row("Packet", "no packet");
-    return this.wire.fields.map(function (f) {
-      const v = p[f.name];
-      let t;
-      if (f.bits) {
-        const names = Msg.bitNames(f, v);
-        t = "0x" + Number(v).toString(16) + (names.length ? " [" + names.join(", ") + "]" : "");
-      } else if (Array.isArray(v)) {
-        t = v.map(function (x) { return x === 0 ? "0" : f.enum || f.enum_ref !== undefined ? Msg.enumName(f, x) || "0x" + x.toString(16) : String(x); }).join(", ");
-      } else if (f.enum || f.enum_ref !== undefined) t = String(Msg.enumName(f, v) || v);
-      else t = (typeof v === "number" && !Number.isInteger(v) ? v.toFixed(2) : String(v)) + (f.unit && f.unit !== "1" ? " " + f.unit : "");
-      return row(f.name, t);
-    }).join("");
   };
   Viewer.prototype.linkHtml = function (nowMs) {
     const e = this.env;
     const ln = this.linkState(nowMs);
-    if (!e) return row("Last packet", "none yet") + row("Bluetooth", ln.bleUp ? "connected" : "not connected");
+    const gs = this.gsRow(nowMs);
+    if (!e) return row("Last packet", "none yet") + gs;
     return row("Last packet", ln.age === null ? "none yet" : (this.fresh ? "NEW" : "repeat") + ", age " + ln.age.toFixed(1) + " s" + (ln.stale ? " STALE" : ""),
       ln.age !== null && !ln.stale ? "ok" : "stop") +
       row("RSSI", e.rssiDbm + " dBm") + row("SNR", e.snrDb.toFixed(2) + " dB", ln.weak ? "warn" : "") +
       row("Received", String(e.rxOk)) + row("RX errors (CRC or header)", String(e.rxErr), e.rxErr ? "warn" : "") +
       row("Rejected (format or version)", String(e.rxRejected), e.rxRejected ? "stop" : "") +
       row("Loss (sequence gaps)", this.loss.missed + " (" + this.loss.percent().toFixed(1) + " %)", this.loss.missed ? "warn" : "") +
-      row("Bluetooth", ln.bleUp ? "connected" : "not connected", ln.bleUp ? "ok" : "stop");
+      gs;
   };
-  // The Link tab's paired-phones part: forget all but this one, while the ground station is connected.
+  // The ground station's paired phones: forget all but this one, while the ground station is connected.
   Viewer.prototype.forgotOthers = function (err) {
     this.bondNote = err ? { bad: true, text: "Forget other phones not sent: " + err } : { bad: false, text: "Other phones forgotten on the ground station. This phone stays paired." };
   };
@@ -1273,8 +1302,7 @@
     return '<h2>Paired phones</h2><div class="btns"><button type="button" class="refuse" data-gsbond="forget">Forget other phones</button></div>' +
       (n ? '<p class="note' + (n.bad ? " bad" : "") + '">' + esc(n.text) + "</p>" : "");
   };
-  // Every region of the page as HTML text. index.html writes a region only when its text changed.
-  // The footer on every tab: the commit this page was mirrored from beside the ground station's build, so a
+  // The footer on every screen: the commit this page was mirrored from beside the ground station's build, so a
   // phone holding an old page shows a different commit than the one just published (#366).
   Viewer.prototype.buildHtml = function () {
     const gs = this.gsBuild
@@ -1283,24 +1311,23 @@
     return "page " + esc(this.pageStamp) + " &middot; " + esc(gs);
   };
 
+  // Every region of the page as HTML text. The page writes a region only when its text changed, wherever its layout
+  // puts it.
   Viewer.prototype.regions = function (nowMs) {
     return {
       head: this.headHtml(nowMs),
       banners: this.bannersHtml(),
-      padLink: this.padLinkHtml(nowMs),
-      padMain: this.padMainHtml(nowMs),
-      flight: this.flightHtml(),
-      bench: this.benchHtml(),
-      pkt: this.pktHtml(),
-      link: this.linkHtml(nowMs),
-      bonds: this.bondsHtml(),
+      gsLine: this.gsLineHtml(nowMs),
+      rocket: this.rocketHtml(nowMs),
+      sim: this.simHtml(),
+      link: '<div class="card">' + this.linkHtml(nowMs) + "</div>" + this.bondsHtml() +
+        (this.err ? '<div class="item stop">' + ICON.stop + '<span class="name">' + esc(this.err) + "</span></div>" : ""),
       build: this.buildHtml(),
-      err: this.err ? '<div class="item stop">' + ICON.stop + '<span class="name">' + esc(this.err) + "</span></div>" : "",
     };
   };
 
   const GsEnvelope = { parse, encodeIntent, encodePhoneTime, encodePhoneLocation, encodeForgetOthers, forgetOthersText, PhoneFix, GsLink, LossCounter, RepeatFilter, Viewer,
-    VIEWS, KEEPALIVE_MS };
+    KEEPALIVE_MS };
   if (typeof module !== "undefined" && module.exports) module.exports = GsEnvelope;
   if (typeof globalThis !== "undefined") globalThis.GsEnvelope = GsEnvelope;
 })();
