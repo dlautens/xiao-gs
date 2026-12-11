@@ -487,6 +487,19 @@
     return "<h2>" + esc(title) + (count === undefined ? "" : ' <span class="count">' + count + "</span>") + "</h2>" +
       (body ? '<div class="card">' + body + "</div>" : "");
   }
+  // A part of the Rocket section that folds: its title opens and closes it. Which are open is the page's own state
+  // (Viewer.folds, set by a tap), so a redraw keeps each as he left it; FOLDED names the ones that start closed.
+  const FOLDED = { radio: true, retrieval: true, health: true, pyro: true };
+  Viewer.prototype.fold = function (key, title, body) {
+    const open = this.folds[key] !== undefined ? this.folds[key] : !FOLDED[key];
+    return '<details class="rf" data-fold="' + key + '"' + (open ? " open" : "") + "><summary><h2>" + esc(title) + "</h2></summary>" +
+      '<div class="card">' + body + "</div></details>";
+  };
+  // A tap on a fold's title: open or close it.
+  Viewer.prototype.toggleFold = function (key) {
+    const open = this.folds[key] !== undefined ? this.folds[key] : !FOLDED[key];
+    this.folds[key] = !open;
+  };
   function armedNotice(items, title, icon, cls, note) {
     if (!items.length) return "";
     return card(title, "") + items.map(function (x) {
@@ -517,9 +530,10 @@
     this.cmd = null; // last type 3 command report
     this.cmdAtMs = 0;
     this.outcome = { key: "", state: null }; // rocket state when an outcome was first shown
-    this.ble = "idle"; // idle | connecting | connected | disconnected | not_heard | cant (GsLink and the page)
+    this.ble = "idle"; // idle | listening | connecting | connected | disconnected | not_heard | cant (GsLink and the page)
     this.bleText = ""; // the last connect failure in words, shown on the link line
     this.whyOpen = false; // the link line's reason is shown whole (a tap on it), not cut to one line
+    this.folds = {}; // the Rocket section's parts he opened or closed (fold), by key
     this.bleAtMs = 0; // when ble last changed
     this.heardMs = 0; // when the ground station last sent anything
     this.heard = false; // it has sent something on this connection
@@ -677,7 +691,7 @@
     this.bleAtMs = nowMs || 0;
     this.bleText = text || "";
   };
-  // What the page can confirm about the ground station link (WEB.md, The links): cant, idle, connecting, answering,
+  // What the page can confirm about the ground station link (WEB.md, The links): cant, idle, listening, connecting, answering,
   // quiet (connected, nothing for GS_QUIET_MS), not_heard. Answering needs something heard on this connection.
   Viewer.prototype.gsLink = function (nowMs) {
     if (this.ble !== "connected") return this.ble === "disconnected" ? "idle" : this.ble;
@@ -687,6 +701,7 @@
   const LINK_WORDS = {
     cant: "no Bluetooth here",
     idle: "not connected",
+    listening: "listening",
     connecting: "connecting",
     answering: "answering",
     not_heard: "not heard",
@@ -1023,7 +1038,7 @@
   Viewer.prototype.padLinkHtml = function (nowMs) {
     const ln = this.linkState(nowMs);
     const e = this.env;
-    return card(this.isGo() ? "1. Link" : "Link",
+    return this.fold("link", this.isGo() ? "1. Link" : "Link",
       row("Last packet", ln.age === null ? "none yet" : ageText(ln.age) + " ago" + (ln.stale ? ", stale" : ""), ln.age !== null && !ln.stale ? "ok" : "stop") +
       row("Signal", e && ln.age !== null ? "SNR " + e.snrDb.toFixed(1) + " dB, " + (ln.weak ? "weak" : "good") : "unknown", e && ln.age !== null ? (ln.weak ? "warn" : "ok") : "") +
       this.gsRow(nowMs));
@@ -1125,7 +1140,7 @@
       // The one Arm check: how much is short and the oldest log to delete, from the Tracker when it is connected.
       const roomWhy = this.room ? "Tracker: " + this.room : this.room === "" ? "Tracker: room enough now; the rocket's next packet will say" :
         "Connect the Tracker to see how much is short and which log to delete";
-      return old + card("2. Rocket",
+      return old + this.fold("rocket", "2. Rocket",
         row("State", st.text) +
         row("Retrieval latch", p ? (fl.retrieval_latch ? "ON" : "off") : "unknown", fl.retrieval_latch ? "warn" : "") +
         row("Sim mode", p ? (fl.sim ? "ON" : "off") : "unknown", fl.sim ? "warn" : "") + this.padFixRows(p, fl) + this.profileRows()) +
@@ -1165,11 +1180,11 @@
         "The board restarted while armed. It stays armed until a disarm. An ack clears this notice.") +
         armedNotice(lost, "Link lost while armed", ICON.stop, "stop",
           "Disarm advised. The rocket stays armed until it is told to disarm.");
-      return old + fault + card("Rocket",
+      return old + fault + this.fold("armed", "Rocket",
         row("State", st.text) + row("Altitude", p.alt_agl_m.toFixed(0) + " m above ground") +
         row("GPS", this.gpsText(), fl.gps_valid ? "ok" : "warn") + this.battRow() +
         row(this.posLabel(fl), pos ? pos.replace(",", ", ") : "no fix seen yet", pos && fl.fix_stale ? "warn" : "")) +
-        card("Radio", row("Next packet", p.next_tx_ds === NEXT_UNKNOWN ? "not announced" : (p.next_tx_ds / DS_PER_S).toFixed(1) + " s after the last") +
+        this.fold("radio", "Radio", row("Next packet", p.next_tx_ds === NEXT_UNKNOWN ? "not announced" : (p.next_tx_ds / DS_PER_S).toFixed(1) + " s after the last") +
           row("Keepalive", this.keepaliveText(nowMs), this.keepalive.error ? "warn" : "")) +
         '<button type="button" class="big" data-press="disarm">Disarm</button>' + this.lastTapHtml();
     }
@@ -1229,24 +1244,24 @@
         '<a class="btn" href="https://maps.google.com/?q=' + encodeURIComponent(pos) + '">Google Maps</a></div>';
     }
     const noNav = this.Msg.enumName(this.field("nav_quality"), p.nav_quality) === "none";
-    return card("Flight",
+    return this.fold("flight", "Flight",
       row("State", st.text) +
       row("Altitude", noNav ? "no estimate" : p.alt_agl_m.toFixed(0) + " m above ground") +
       row("Vertical speed", noNav ? "no estimate" : Math.abs(up).toFixed(1) + " m/s " + (up >= 0 ? "up" : "down")) +
       this.navRows(p) +
       this.eventRow(p) +
       row("Height (GPS)", this.gpsHeightText())) +
-      card("Position", pin + row("GPS", this.gpsText(), fl.gps_valid ? "ok" : "warn")) +
-      card("Retrieval",
+      this.fold("position", "Position", pin + row("GPS", this.gpsText(), fl.gps_valid ? "ok" : "warn")) +
+      this.fold("retrieval", "Retrieval",
         row("Retrieval latch", fl.retrieval_latch ? "ON" : "off") + row("Step", step) +
         row("Rocket Bluetooth", fl.ble_on ? "ON" : "off")) + this.findHtml(st, fl) + this.profileHtml(st) +
-      card("Health",
+      this.fold("health", "Health",
         row("Health items", healthText, h.noData ? "" : worst) +
         this.battRow() +
         row("Guide data", fl.guide_stale ? "stale, " + (p.guide_age_ds === NO_GUIDE_AGE ? "age unknown" : (p.guide_age_ds / 10).toFixed(1) + " s old") : "current", fl.guide_stale ? "warn" : "ok") +
         (fl.altimeter_only ? row("Mode", "altimeter only", "warn") : "") +
         (fl.warm_restart ? row("Restart", "restarted in flight", "warn") : "")) +
-      card("Pyro",
+      this.fold("pyro", "Pyro",
         row("Fired", chList(this.field("pyro_fired"), this.bits("pyro_fired"))) + row("Continuity", cont) + row("Locked out", chList(this.field("pyro_locked"), this.bits("pyro_locked"))));
   };
   // Find: two commands, one button each, each with its own answer (lora.md, Find). Shown in retrieval,

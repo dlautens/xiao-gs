@@ -292,6 +292,7 @@
     this.listening = false; // listening for the known Tracker before the reload's connect
     this.pending = {}; // id -> when a read or write that has not answered was asked
     this.asks = 0;
+    this.failedAt = 0; // when the link's check (check) first failed since one last answered, or 0
   }
   Tracker.prototype.connected = function () {
     return !!this.chr && !!this.dev && !!this.dev.gatt && this.dev.gatt.connected;
@@ -304,10 +305,10 @@
     const done = function () { delete self.pending[id]; };
     return Promise.resolve(p).then(function (v) { done(); return v; }, function (e) { done(); throw e; });
   };
-  // When the oldest read or write still waiting was asked, or 0 with none waiting.
+  // When the oldest read or write still waiting was asked, or the check first failed; 0 with neither.
   Tracker.prototype.waitingSince = function () {
     const self = this;
-    return Object.keys(this.pending).reduce(function (m, k) { return m && m < self.pending[k] ? m : self.pending[k]; }, 0);
+    return Object.keys(this.pending).reduce(function (m, k) { return m && m < self.pending[k] ? m : self.pending[k]; }, this.failedAt);
   };
   // Chrome connects a device with no device list only once its own scan has heard it (WEB.md, Waits): listen for one
   // advertisement, up to HEARD_MS. Resolves true when heard, and at once where Chrome has no watchAdvertisements or
@@ -367,6 +368,7 @@
     const self = this;
     const h = this.hooks;
     h.onState(false, "", "connecting");
+    this.failedAt = 0;
     const server = await this.track(dev.gatt.connect());
     const svc = await this.track(server.getPrimaryService(SERVICE));
     const want = function (uuid) { return self.track(svc.getCharacteristic(uuid)); };
@@ -393,6 +395,7 @@
       dev.addEventListener("gattserverdisconnected", function () {
         self.chr = null;
         self.pending = {};
+        self.failedAt = 0;
         h.onState(false, "Tracker disconnected", "idle");
       });
     }
@@ -403,6 +406,18 @@
     // The flight profile's read, as bytes (flight_profile.js parses it), or null on a build with none.
     if (h.onProfile) h.onProfile(chr.profile ? bytesOf(await this.track(chr.profile.readValue())) : null);
     return this.command(OP.list, 0, 0);
+  };
+  // The link's check (WEB.md, The links): while it is up, the status is read every CHECK_MS, so a link that died
+  // without Chrome saying so ends as no answer after QUIET_MS. One read at a time; the cable reads its own every second.
+  const CHECK_MS = 5000;
+  Tracker.prototype.check = function () {
+    if (!this.connected() || this.dev.cable || Object.keys(this.pending).length) return null;
+    const self = this;
+    // A check that fails counts as unanswered from then on, until one answers.
+    return this.track(this.chr.status.readValue()).then(function (v) {
+      self.failedAt = 0;
+      self.hooks.onStatus(parseStatus(v), true);
+    }, function () { self.failedAt = self.failedAt || Date.now(); });
   };
   // One write on the commands characteristic (flags: a delete's uncopied_ok). Resolves "" when written, else the reason.
   Tracker.prototype.command = function (op, logId, offset, flags) {
@@ -520,7 +535,7 @@
         return Promise.resolve({
           getCharacteristic: function (uuid) {
             const ch = parseInt(String(uuid).slice(7, 8), 16);
-            // The flight profile and the text-log settings are not carried over the cable yet: as a build with none.
+            // The flight profile is not carried over the cable yet: as a build with none.
             if (served.indexOf(ch) < 0) return Promise.reject(new Error("not over the cable"));
             if (!self.chars[ch]) self.chars[ch] = new CableChar(self, ch);
             return Promise.resolve(self.chars[ch]);
@@ -1209,6 +1224,7 @@
       draw();
     });
     draw();
+    if (typeof setInterval === "function") setInterval(function () { tracker.check(); }, CHECK_MS);
     // After a reload: the Tracker Chrome already granted this page, with no device list (WEB.md, Connecting).
     const reconnect = function () {
       if (navigator.bluetooth) tracker.reconnect(navigator.bluetooth).catch(failed);
@@ -1232,6 +1248,7 @@
     heard: heard,
     HEARD_MS: HEARD_MS,
     QUIET_MS: QUIET_MS,
+    CHECK_MS: CHECK_MS,
     CABLE_KEEPALIVE_MS: CABLE_KEEPALIVE_MS,
     encodeUsbFrame: encodeUsbFrame,
     UsbReader: UsbReader,

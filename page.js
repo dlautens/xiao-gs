@@ -1,8 +1,6 @@
-/* The control page's wiring (docs/design/web/WEB.md), shared by every layout of it: the two Bluetooth links, the
- * regions they draw, the taps and the once-a-second tick. A layout is the HTML around it: it holds an element
- * r-<name> for each region it shows (head, banners, gsLine, trkLine, rocket, sim, link, build, tracker, profile)
- * and its own way between them, and calls HTG4Page.draw() after it changes what is on screen. This file writes
- * nothing of its own. */
+/* The control page's wiring (docs/design/web/WEB.md): the two Bluetooth links, the regions they draw, the taps and
+ * the once-a-second tick. index.html holds an element r-<name> for each region (head, banners, gsLine, trkLine,
+ * rocket, sim, link, build, tracker, profile). This file writes nothing of its own. */
 (function () {
   "use strict";
   /* Same UUIDs as firmware/apps/gs/main/gs_ble.hpp (and xiao-tracker ui_ble.h). */
@@ -67,6 +65,13 @@
   // the unlock confirm step). The unlock goes straight to the Tracker, not the ground station.
   // Forget all but this one, on the ground station only: asks first, then one up write (#762).
   document.addEventListener("click", function (ev) {
+    const fold = ev.target.closest("details[data-fold] > summary");
+    if (fold) {
+      ev.preventDefault(); // the viewer holds which parts are open, so a redraw keeps them
+      viewer.toggleFold(fold.parentElement.dataset.fold);
+      draw();
+      return;
+    }
     if (ev.target.closest("[data-why=gs]")) {
       viewer.whyOpen = !viewer.whyOpen;
       draw();
@@ -142,7 +147,7 @@
     if (typeof navigator.bluetooth.getDevices !== "function") return;
     const dev = (await navigator.bluetooth.getDevices()).find(function (d) { return d.name === "XIAO-GS"; });
     if (!dev) return;
-    setSt("", "connecting");
+    setSt("", "listening");
     if (await LogDownload.heard(dev)) return gs.open(dev);
     setSt("", "not_heard");
   }
@@ -154,7 +159,6 @@
   }
   const ticking = setInterval(tick, 1000);
   draw();
-  window.HTG4Page = { draw: draw };
   // Test hook (firmware/tests/web/look_web_page.js): show a prepared viewer, Tracker logs and flight-profile
   // card (profile: {card, link}) at a fixed time, with no radio.
   window.GsPageTest = {

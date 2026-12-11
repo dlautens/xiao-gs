@@ -7,7 +7,7 @@
   "use strict";
 
   // What names an element among its siblings: its tag and the attributes the page builds rows and controls from.
-  const KEYS = ["id", "class", "type", "data-fp", "data-tl", "data-path", "data-log", "data-id", "data-key", "data-press", "data-arg"];
+  const KEYS = ["id", "class", "type", "data-fp", "data-fold", "data-log", "data-id", "data-key", "data-press", "data-arg"];
   function key(n) {
     if (n.nodeType !== 1) return "#" + n.nodeType;
     return n.nodeName + KEYS.map(function (k) { return "|" + (n.getAttribute(k) || ""); }).join("");
