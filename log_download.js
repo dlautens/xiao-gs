@@ -343,17 +343,68 @@
     this.chr = null; // { status, commands, data, unlock, textlog, profile }
     this.watched = null;
     this.writing = Promise.resolve();
+    this.listening = false; // listening for the known Tracker before a no-list connect
   }
   Tracker.prototype.connected = function () {
     return !!this.chr && !!this.dev && !!this.dev.gatt && this.dev.gatt.connected;
   };
-  // Opens the device list (or reuses the device picked before) and subscribes.
-  Tracker.prototype.connect = async function (bluetooth) {
-    const dev = (this.dev && !this.dev.cable && this.dev) || await bluetooth.requestDevice({
+  // Chrome connects a device with no device list only once its own scan has heard it (WEB.md, Waits): listen for one
+  // advertisement, up to HEARD_MS. Resolves true when heard, and at once where Chrome has no watchAdvertisements or
+  // refuses it, so the connect runs and shows its own error; false only when the wait runs out.
+  const HEARD_MS = 10000;
+  function heard(dev) {
+    if (typeof dev.watchAdvertisements !== "function") return Promise.resolve(true);
+    const stop = new AbortController();
+    return new Promise(function (done) {
+      const end = function (yes) {
+        clearTimeout(timer);
+        dev.removeEventListener("advertisementreceived", got);
+        stop.abort();
+        done(yes);
+      };
+      const got = function () { end(true); };
+      const timer = setTimeout(function () { end(false); }, HEARD_MS);
+      dev.addEventListener("advertisementreceived", got);
+      dev.watchAdvertisements({ signal: stop.signal }).catch(function () { end(true); }); // as with no listening: connect
+    });
+  }
+  // The Tracker a connect reaches with no device list: the one this page had, else one Chrome already granted it
+  // (getDevices, after a reload). null when there is none.
+  Tracker.prototype.known = async function (bluetooth) {
+    if (this.dev && !this.dev.cable) return this.dev;
+    if (typeof bluetooth.getDevices !== "function") return null;
+    const all = await bluetooth.getDevices();
+    return all.find(function (d) { return NAMES.indexOf(d.name) >= 0; }) || null;
+  };
+  // Connect Tracker: the known Tracker with no device list, else the list. A known Tracker that is not heard throws
+  // with notHeard set; one heard that does not answer throws with noList set, so the page can offer Pair again
+  // (WEB.md, Connecting). quiet (the reload): never the list.
+  Tracker.prototype.connect = async function (bluetooth, quiet) {
+    const dev = await this.known(bluetooth);
+    if (!dev) return quiet ? null : this.pair(bluetooth);
+    if (this.listening) return null; // a second tap while listening starts no second listen
+    this.dev = dev;
+    this.hooks.onState(false, "listening for the Tracker");
+    this.listening = true;
+    const yes = await heard(dev);
+    this.listening = false;
+    if (!yes) throw Object.assign(new Error("Tracker not heard"), { notHeard: true });
+    try {
+      return await this.open(dev);
+    } catch (e) {
+      throw Object.assign(new Error(String(e.message || e)), { noList: true });
+    }
+  };
+  // Pair again: the device list, so the phone asks for the PIN when the Tracker no longer holds its pairing.
+  Tracker.prototype.pair = async function (bluetooth) {
+    return this.open(await bluetooth.requestDevice({
       filters: NAMES.map(function (n) { return { name: n }; }).concat([{ services: [SERVICE] }]),
       optionalServices: [SERVICE],
-    });
-    return this.open(dev);
+    }));
+  };
+  // Disconnect: releases the link on purpose, so the Tracker advertises again. The page never drops it on its own.
+  Tracker.prototype.disconnect = function () {
+    if (this.connected()) this.dev.gatt.disconnect();
   };
   // The same link over a USB cable (Web Serial): the port picker, then the USB command mode.
   Tracker.prototype.connectCable = async function (serial) {
@@ -765,6 +816,7 @@
     this.status = null;
     this.up = false;
     this.state = "not connected";
+    this.unanswered = false; // a connect with no device list failed: the card offers Pair again
     this.copies = {}; // log id -> Receiver
     this.saved = {}; // log id -> bytes saved to the phone
     this.asked = 0; // the log a send runs for, until the copy has the last mark, it is stopped or refused, or a send brings nothing
@@ -784,6 +836,7 @@
   Session.prototype.setLink = function (up, text) {
     this.up = up;
     this.state = text;
+    this.unanswered = false;
     if (!up) {
       this.asked = 0;
       this.boardSending = false;
@@ -791,6 +844,19 @@
       this.textlog = null;
       this.textNote = "";
     }
+  };
+  // A Tracker this page knew did not answer. Chrome gives one error for a Tracker out of range and for one that
+  // removed this phone's pairing (the console's forget), so the card names both (WEB.md, Connecting).
+  Session.prototype.notAnswered = function () {
+    this.setLink(false, "The Tracker did not answer this phone. If forget was run on the rocket, this phone's pairing was " +
+      "removed there: tap Pair again and enter the PIN. Otherwise the rocket is out of range or its Bluetooth is off: " +
+      "move closer (in Retrieval, Turn on rocket Bluetooth first) and tap Connect Tracker.");
+    this.unanswered = true;
+  };
+  // A Tracker this page knew was not heard for HEARD_MS.
+  Session.prototype.notHeard = function () {
+    this.setLink(false, "Tracker not heard in " + HEARD_MS / 1000 + " s: the rocket is out of range or its Bluetooth is off. " +
+      "Move closer (in Retrieval, Turn on rocket Bluetooth first) and tap Connect Tracker.");
   };
   // Storage's verdict, notified for each mark copied or delete. It answers the request this page sent when its op and
   // log match; any other (a request from the console, a late one) is not shown. A refusal changes nothing, so this
@@ -1060,13 +1126,13 @@
     if (!r) return "";
     const dmg = r.corrupt || r.truncated ? ", the log has a damaged record" : "";
     if (this.checked(logId)) return "full copy, checked" + (this.saved[logId] === r.offset ? ", saved" : ", not saved yet") + dmg;
-    if (this.asked === logId) return "downloading " + r.offset + " of about " + r.sizeBytes + " bytes" + dmg;
+    if (this.asked === logId) return "downloading " + sizeText(r.offset) + " of about " + sizeText(r.sizeBytes) + dmg;
     if (r.done) {
       const l = this.entry(logId);
-      return "a snapshot of " + r.offset + " bytes; " + (l && l.open ? "the log is still being written" : "the log has closed since") +
+      return "a snapshot of " + sizeText(r.offset) + "; " + (l && l.open ? "the log is still being written" : "the log has closed since") +
         ", so Download the rest fetches what was written after" + dmg;
     }
-    return "have " + r.offset + " of about " + r.sizeBytes + " bytes" + dmg;
+    return "have " + sizeText(r.offset) + " of about " + sizeText(r.sizeBytes) + dmg;
   };
   // Forget all but this one: the command after a yes, then the Tracker's write answer.
   Session.prototype.forgetOthers = function () {
@@ -1121,9 +1187,10 @@
         return '<div class="row"><span class="k">' + esc(x.k) + '</span><span class="v' + (x.kind ? " v-" + x.kind : "") + '">' + esc(x.text) + "</span></div>";
       }).join("");
     }
-    out += "</div>";
+    out += (this.up ? '<div class="btns">' + btn("disconnect", 0, "Disconnect") + "</div>" : "") + "</div>";
     if (!this.up) {
-      return out + '<div class="btns">' + btn("connect", 0, "Connect Tracker") + btn("cable", 0, "Connect by cable") + "</div>" +
+      return out + '<div class="btns">' + btn("connect", 0, "Connect Tracker") + (this.unanswered ? btn("pair", 0, "Pair again") : "") +
+        btn("cable", 0, "Connect by cable") + "</div>" +
         '<p class="note">A second Bluetooth link, to the rocket itself: on the pad while safe, or in Retrieval after Turn on rocket Bluetooth. ' +
         "By cable: a USB cable from a computer running Chrome to the Tracker; no Bluetooth or Find needed.</p>";
     }
@@ -1136,7 +1203,7 @@
       const r = self.copies[l.logId];
       const busy = self.asked === l.logId;
       const foreign = formatText(l);
-      const label = !r || !r.offset ? "Download" : r.done ? "Download the rest" : "Resume from byte " + r.offset;
+      const label = !r || !r.offset ? "Download" : r.done ? "Download the rest" : "Resume from " + sizeText(r.offset);
       // A snapshot of an open log that has not grown past it has nothing more to fetch yet.
       const more = !r || !r.done || !l.open || l.sizeBytes > r.offset;
       let acts = busy ? btn("stop", l.logId, "Stop") : foreign || (r && self.checked(l.logId)) || !more ? "" : btn("download", l.logId, label);
@@ -1206,6 +1273,12 @@
       if (!c || c.dataset.tl === "set") return;
       session.textlogEdit(Number(c.dataset.path), c.dataset.tl, c.type === "checkbox" ? c.checked : c.value);
     };
+    const failed = function (e) {
+      if (e.notHeard) session.notHeard();
+      else if (e.noList) session.notAnswered();
+      else session.setLink(false, String(e.message || e));
+      draw();
+    };
     el.addEventListener("input", edited);
     el.addEventListener("change", edited);
     el.addEventListener("click", function (ev) {
@@ -1227,10 +1300,11 @@
       if (!b) return;
       const id = Number(b.dataset.id);
       const act = b.dataset.log;
-      if (act === "connect") {
+      if (act === "connect" || act === "pair") {
         if (!navigator.bluetooth) session.setLink(false, "no Web Bluetooth (need Chrome, HTTPS)");
-        else tracker.connect(navigator.bluetooth).catch(function (e) { session.setLink(false, String(e.message || e)); draw(); });
-      } else if (act === "cable") {
+        else (act === "pair" ? tracker.pair(navigator.bluetooth) : tracker.connect(navigator.bluetooth)).catch(failed);
+      } else if (act === "disconnect") tracker.disconnect();
+      else if (act === "cable") {
         if (!navigator.serial) session.setLink(false, "no Web Serial (need Chrome on a computer)");
         else tracker.connectCable(navigator.serial).catch(function (e) { session.setLink(false, String(e.message || e)); draw(); });
       } else if (act === "download") run(session.download(id));
@@ -1253,7 +1327,11 @@
       draw();
     });
     draw();
-    return { session: session, tracker: tracker, draw: draw };
+    // After a reload: the Tracker Chrome already granted this page, with no device list (WEB.md, Connecting).
+    const reconnect = function () {
+      if (navigator.bluetooth) tracker.connect(navigator.bluetooth, true).catch(failed);
+    };
+    return { session: session, tracker: tracker, draw: draw, reconnect: reconnect };
   }
 
   const LogDownload = {
@@ -1274,6 +1352,8 @@
     textlogAnswerText: textlogAnswerText,
     reviewAddress: reviewAddress,
     exchangeUnlock: exchangeUnlock,
+    heard: heard,
+    HEARD_MS: HEARD_MS,
     CABLE_KEEPALIVE_MS: CABLE_KEEPALIVE_MS,
     encodeUsbFrame: encodeUsbFrame,
     UsbReader: UsbReader,

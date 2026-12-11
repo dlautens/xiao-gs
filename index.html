@@ -6,7 +6,7 @@
   <title>HT-G4 ground station</title>
   <!-- Which ht-g4 commit this page was mirrored from. tools/web-mirror.sh stamps it (tools/web-stamp.py); a local
        copy keeps "dev". -->
-  <meta name="htg4-page" content="c3e17941">
+  <meta name="htg4-page" content="1b486f99">
   <!-- The phone page: a viewer. Used outdoors on an Android phone in Chrome,
        often one-handed, so type is large, tap targets are at least 48 px, and every colour also
        carries a word or an icon. Self-contained: it loads only the scripts beside it. -->
@@ -139,11 +139,11 @@
   <!-- Generated codec (proto/gen/htg4_msg.js), the in-place redraw (patch.js), the ground station link and viewer (gs_envelope.js),
        the Tracker link and log download (log_download.js) and the flight profile (flight_profile.js),
        served beside this page. -->
-  <script src="htg4_msg.js?v=c3e17941"></script>
-  <script src="patch.js?v=c3e17941"></script>
-  <script src="gs_envelope.js?v=c3e17941"></script>
-  <script src="log_download.js?v=c3e17941"></script>
-  <script src="flight_profile.js?v=c3e17941"></script>
+  <script src="htg4_msg.js?v=1b486f99"></script>
+  <script src="patch.js?v=1b486f99"></script>
+  <script src="gs_envelope.js?v=1b486f99"></script>
+  <script src="log_download.js?v=1b486f99"></script>
+  <script src="flight_profile.js?v=1b486f99"></script>
 <script>
 (function () {
   "use strict";
@@ -272,6 +272,13 @@
     return devices.find(function (d) { return d.name === "XIAO-GS"; }) || null;
   }
 
+  // A known ground station, once Chrome's scan has heard it (WEB.md, Waits); else the button says so.
+  async function openHeard(dev) {
+    setSt("listening for the ground station", "connecting");
+    if (await LogDownload.heard(dev)) return gs.open(dev);
+    setSt("ground station not heard in " + LogDownload.HEARD_MS / 1000 + " s: out of range or off. Tap Connect to listen again.", "idle");
+  }
+
   async function connect() {
     if (!navigator.bluetooth) {
       setSt("no Web Bluetooth (need Chrome, HTTPS)", "idle");
@@ -301,7 +308,7 @@
       // The ground station picked before, or one Chrome already granted this page: no device list.
       const known = gs.dev || await granted();
       if (known) {
-        await gs.open(known);
+        await openHeard(known);
         return;
       }
       setSt("picker...");
@@ -318,7 +325,8 @@
   $("btn").addEventListener("click", connect);
   // After a reload, reconnect on its own where Chrome allows; otherwise the button is one tap, no list.
   if (!hilTestMode()) {
-    granted().then(function (dev) { if (dev) return gs.open(dev); }).catch(function (e) { setSt(String(e.message || e), "idle"); });
+    granted().then(function (dev) { if (dev) return openHeard(dev); }).catch(function (e) { setSt(String(e.message || e), "idle"); });
+    trk.reconnect();
   }
   const ticking = setInterval(tick, 1000);
   draw();

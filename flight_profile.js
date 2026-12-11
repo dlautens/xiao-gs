@@ -348,10 +348,13 @@
   Card.prototype.answered = function (p) {
     this.note = answerText(p);
     if (p.err) return;
-    this.onRead(p);
-    // Kept on this phone once the Tracker says it saved this very write.
+    this.read = p;
+    // Only the Tracker's save of this very write clears the builder and is kept on this phone; a refusal leaves what
+    // he typed, so he can fix it and send again.
     const w = this.pending;
-    if (w && p.result === "saved" && p.writeId === w.writeId && this.store) {
+    const mine = w && p.result === "saved" && p.writeId === w.writeId;
+    if (mine) this.draft = {};
+    if (mine && this.store) {
       const keep = Object.assign({}, w);
       delete keep.writeId;
       try {
