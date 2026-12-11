@@ -519,6 +519,7 @@
     this.outcome = { key: "", state: null }; // rocket state when an outcome was first shown
     this.ble = "idle"; // idle | connecting | connected | disconnected | not_heard | cant (GsLink and the page)
     this.bleText = ""; // the last connect failure in words, shown on the link line
+    this.whyOpen = false; // the link line's reason is shown whole (a tap on it), not cut to one line
     this.bleAtMs = 0; // when ble last changed
     this.heardMs = 0; // when the ground station last sent anything
     this.heard = false; // it has sent something on this connection
@@ -684,11 +685,17 @@
     return "quiet";
   };
   const LINK_WORDS = {
-    cant: "this browser has no Bluetooth (Chrome over HTTPS)",
+    cant: "no Bluetooth here",
     idle: "not connected",
     connecting: "connecting",
     answering: "answering",
-    not_heard: "not heard: out of range or off",
+    not_heard: "not heard",
+  };
+  // Why, when the short word does not say it all: one line under it, the whole of it after a tap (whyOpen).
+  const LINK_WHY = {
+    cant: "This browser has no Web Bluetooth: use Chrome over HTTPS.",
+    quiet: "Out of range, or this phone needs pairing: tap Connect and pick it.",
+    not_heard: "Out of range or off. Tap Connect to pick it.",
   };
   // The ground station's link as a row of the link cards.
   Viewer.prototype.gsRow = function (nowMs) {
@@ -696,14 +703,15 @@
     return row("Ground station", LINK_WORDS[s] || "not answering", s === "answering" ? "ok" : "stop");
   };
   // The ground station's line at the top of every screen: its state in words, and Connect when a tap can help.
+  // A short word and the one tap on one row; the reason, when there is one, on one line below it (WEB.md, The links).
   Viewer.prototype.gsLineHtml = function (nowMs) {
     const s = this.gsLink(nowMs);
-    const words = s === "quiet" ? "not answering for " + ageText((nowMs - (this.heard ? this.heardMs : this.bleAtMs)) / 1000) +
-      ": out of range, or this phone needs pairing (Connect, then pick it)" : LINK_WORDS[s];
+    const word = s === "quiet" ? "no answer " + ageText((nowMs - (this.heard ? this.heardMs : this.bleAtMs)) / 1000) : LINK_WORDS[s];
+    const why = [LINK_WHY[s], s === "answering" ? "" : this.bleText].filter(Boolean).join(" ");
     const tap = s === "idle" || s === "not_heard" || s === "quiet";
-    return '<div class="lk lk-' + s + '"><span><b>Ground station:</b> ' + esc(words) +
-      (this.bleText && s !== "answering" ? " · " + esc(this.bleText) : "") + "</span>" +
-      (tap ? '<button type="button" data-link="gs">Connect</button>' : "") + "</div>";
+    return '<div class="lk lk-' + s + '"><div class="lkrow"><span><b>Ground station:</b> ' + esc(word) + "</span>" +
+      (tap ? '<button type="button" data-link="gs">Connect</button>' : "") + "</div>" +
+      (why ? '<p class="why' + (this.whyOpen ? " open" : "") + '" data-why="gs">' + esc(why) + "</p>" : "") + "</div>";
   };
   Viewer.prototype.setTracker = function (up) { this.tracker = !!up; };
   // The Arm check's short in words from the Tracker's status ("short by 1.2 MiB: delete Log 4 (oldest)"), "" with room,

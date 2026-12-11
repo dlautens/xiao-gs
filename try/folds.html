@@ -6,7 +6,7 @@
   <title>HT-G4 ground station (folds)</title>
   <!-- Which ht-g4 commit this page was mirrored from. tools/web-mirror.sh stamps it (tools/web-stamp.py); a local
        copy keeps "dev". -->
-  <meta name="htg4-page" content="dfb0cf42">
+  <meta name="htg4-page" content="aba90185">
   <!-- The phone page: a viewer. Used outdoors on an Android phone in Chrome,
        often one-handed, so type is large, tap targets are at least 48 px, and every colour also
        carries a word or an icon. Self-contained: it loads only the scripts beside it. -->
@@ -44,9 +44,12 @@
     .b-fault .reason, .b-notice .reason { font-size: 18px; font-weight: 700; margin: 2px 0 0 40px; }
     main { padding: 0 16px 8px; }
     /* Each link's line under the band: its state in words and the one tap that helps (WEB.md, The links). */
-    .lk { display: flex; align-items: center; gap: 10px; margin: 6px 16px 0; padding: 4px 4px 4px 12px; border-radius: 12px;
-      background: var(--card); border-left: 8px solid var(--armed); font-size: 16px; }
-    .lk span { flex: 1; } .lk button { padding: 0 16px; }
+    .lk { margin: 6px 16px 0; padding: 4px 4px 4px 12px; border-radius: 12px; background: var(--card);
+      border-left: 8px solid var(--armed); font-size: 16px; }
+    .lkrow { display: flex; align-items: center; gap: 10px; } .lkrow span { flex: 1; } .lk button { padding: 0 16px; }
+    /* The reason: one line, cut off; a tap shows it whole. */
+    .why { margin: 2px 4px 4px 0; font-size: 15px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+    .why.open { white-space: normal; }
     .lk-answering, .lk-up { border-color: var(--safe); }
     .lk-connecting, .lk-listening { border-color: var(--flight); }
     h2 { font-size: 14px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); margin: 14px 4px 6px; font-weight: 700; }
@@ -123,16 +126,16 @@
     <details class="fold" name="sec"><summary>Links and sim</summary><div class="in"><div id="r-link"></div><div id="r-sim"></div></div></details>
   </main>
   <p class="note" id="r-build"></p>
-  <script src="../htg4_msg.js?v=dfb0cf42"></script>
-  <script src="../patch.js?v=dfb0cf42"></script>
-  <script src="../gs_envelope.js?v=dfb0cf42"></script>
-  <script src="../log_download.js?v=dfb0cf42"></script>
-  <script src="../flight_profile.js?v=dfb0cf42"></script>
-  <script src="../page.js?v=dfb0cf42"></script>
+  <script src="../htg4_msg.js?v=aba90185"></script>
+  <script src="../patch.js?v=aba90185"></script>
+  <script src="../gs_envelope.js?v=aba90185"></script>
+  <script src="../log_download.js?v=aba90185"></script>
+  <script src="../flight_profile.js?v=aba90185"></script>
+  <script src="../page.js?v=aba90185"></script>
   <!-- The demo (?demo): prepared states, no boards. Under try/ only. -->
   <script>var module = {};</script>
-  <script src="web_states.js?v=dfb0cf42"></script>
-  <script src="demo.js?v=dfb0cf42"></script>
+  <script src="web_states.js?v=aba90185"></script>
+  <script src="demo.js?v=aba90185"></script>
   <script>
   // Layout: folding sections, one open at a time. Opening one brings its title up under the pinned top, once the
   // section it replaces has folded (each fold's toggle comes as its own event).

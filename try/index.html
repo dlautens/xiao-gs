@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>HT-G4 page layouts to try</title>
-  <!-- Three layouts of the same control page to try on the phone (#1449). Each loads the same scripts
+  <!-- Five layouts of the same control page to try on the phone (#1449). Each loads the same scripts
        (../page.js and the rest); only the arrangement differs. All but the one David picks are deleted before the
        change lands. -->
   <style>
@@ -19,7 +19,7 @@
   <h1>Page layouts to try</h1>
   <p class="warn">Each board takes one Bluetooth link at a time. Close one layout's tab before you open another,
     or the second one will not reach the boards.</p>
-  <p>All three run the same code; only the layout differs. Chrome remembers the boards for all of them.</p>
+  <p>All five run the same code; only the layout differs. Chrome remembers the boards for all of them.</p>
   <a class="btn" href="../index.html">A. Tabs: Rocket, Tracker, Links</a>
   <a class="btn demo" href="tabs.html?demo">Demo with no boards ▸</a>
   <p>Three tabs along the bottom. Rocket follows the rocket's state; Tracker holds the logs, then the flight profile.</p>
@@ -29,8 +29,15 @@
   <a class="btn" href="tree.html">C. Tree: Home, then each part</a>
   <a class="btn demo" href="tree.html?demo">Demo with no boards ▸</a>
   <p>Home lists Rocket, Tracker and Links; Tracker lists Logs and Flight profile. Back goes up one level.</p>
-  <p>The two link lines (ground station, Tracker) are at the top of every screen in all three.</p>
-  <p>Each Demo link shows that layout with made-up data and no boards: the purple button steps the rocket from the pad
+  <a class="btn" href="tabs-folds.html">D. Tabs with folds inside</a>
+  <a class="btn demo" href="tabs-folds.html?demo">Demo with no boards ▸</a>
+  <p>A's three tabs. Inside Tracker, Logs is open and Flight profile folded; inside Links, the ground station link is
+    open and Sim folded.</p>
+  <a class="btn" href="folds-sub.html">E. Folds with folds inside</a>
+  <a class="btn demo" href="folds-sub.html?demo">Demo with no boards ▸</a>
+  <p>B's one page. Tracker holds Logs (open) and Flight profile; Links holds the ground station link (open) and Sim.</p>
+  <p>The two link lines (ground station, Tracker) are at the top of every screen in all five.</p>
+  <p>Each Demo link shows that layout with made-up data and no boards: the purple button at the top steps the rocket from the pad
     through Armed, Boost and Descent to Retrieval, beside a Tracker with logs and a saved profile. Nothing is sent; a
     tap that would send says the page is not connected. The tabs demo is a copy of A (try/tabs.html).</p>
 </body>

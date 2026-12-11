@@ -767,6 +767,7 @@
     this.listed = false; // a status after the list request came: only then is the log list the Tracker's answer
     this.waiting = 0; // when the oldest read or write still waiting on the Tracker was asked (Tracker.waitingSince), or 0
     this.cable = false; // this browser has Web Serial, so Connect by cable is offered
+    this.whyOpen = false; // the link line's reason is shown whole (a tap on it), not cut to one line
     this.copies = {}; // log id -> Receiver
     this.saved = {}; // log id -> bytes saved to the phone
     this.asked = 0; // the log a send runs for, until the copy has the last mark, it is stopped or refused, or a send brings nothing
@@ -1049,23 +1050,30 @@
     return this.link;
   };
   const LINK_WORDS = {
-    cant: "this browser has no Bluetooth (Chrome over HTTPS)",
+    cant: "no Bluetooth here",
     idle: "not connected",
-    listening: "listening for the Tracker",
+    listening: "listening",
     connecting: "connecting",
     up: "answering",
-    not_heard: "not heard: out of range or its Bluetooth is off (in Retrieval, Turn on rocket Bluetooth first)",
+    not_heard: "not heard",
+  };
+  // Why, when the short word does not say it all: one line under it, the whole of it after a tap (whyOpen).
+  const LINK_WHY = {
+    cant: "This browser has no Web Bluetooth: use Chrome over HTTPS.",
+    quiet: "Out of range, or this phone needs pairing: tap Disconnect, then Connect and pick it.",
+    not_heard: "Out of range or its Bluetooth is off. In Retrieval, Turn on rocket Bluetooth first.",
   };
   // The Tracker's line at the top of every screen: its state in words, and the one tap that can help.
+  // A short word and the one tap on one row; the reason, when there is one, on one line below it (WEB.md, The links).
   Session.prototype.lineHtml = function (nowMs) {
     const s = this.linkState(nowMs);
-    const words = s === "quiet" ? "not answering for " + Math.round((nowMs - this.waiting) / 1000) +
-      " s: out of range, or this phone needs pairing (Disconnect, then Connect and pick it)" : LINK_WORDS[s];
+    const word = s === "quiet" ? "no answer " + Math.round((nowMs - this.waiting) / 1000) + " s" : LINK_WORDS[s];
+    const why = [LINK_WHY[s], s === "up" ? "" : this.state].filter(Boolean).join(" ");
     const btn = function (act, label) { return '<button type="button" data-log="' + act + '" data-id="0">' + label + "</button>"; };
     const taps = s === "up" || s === "quiet" ? btn("disconnect", "Disconnect") :
       s === "idle" || s === "not_heard" ? btn("connect", "Connect") + (this.cable ? btn("cable", "By cable") : "") : "";
-    return '<div class="lk lk-' + s + '"><span><b>Tracker:</b> ' + esc(words) +
-      (this.state && s !== "up" ? " · " + esc(this.state) : "") + "</span>" + taps + "</div>";
+    return '<div class="lk lk-' + s + '"><div class="lkrow"><span><b>Tracker:</b> ' + esc(word) + "</span>" + taps + "</div>" +
+      (why ? '<p class="why' + (this.whyOpen ? " open" : "") + '" data-why="trk">' + esc(why) + "</p>" : "") + "</div>";
   };
   // The Tracker's logs as HTML. Buttons carry data-log (the action) and data-id (the log); the bond button carries
   // data-bond. A list the Tracker has not answered shows as unanswered, never as empty.
@@ -1163,6 +1171,10 @@
       draw();
     };
     document.addEventListener("click", function (ev) {
+      if (ev.target.closest("[data-why=trk]")) {
+        session.whyOpen = !session.whyOpen;
+        return draw();
+      }
       if (ev.target.closest("button[data-bond]")) {
         if (window.confirm(forgetOthersText())) {
           const cmd = session.forgetOthers();

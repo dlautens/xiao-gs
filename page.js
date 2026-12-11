@@ -67,6 +67,11 @@
   // the unlock confirm step). The unlock goes straight to the Tracker, not the ground station.
   // Forget all but this one, on the ground station only: asks first, then one up write (#762).
   document.addEventListener("click", function (ev) {
+    if (ev.target.closest("[data-why=gs]")) {
+      viewer.whyOpen = !viewer.whyOpen;
+      draw();
+      return;
+    }
     if (ev.target.closest("button[data-link=gs]")) {
       connect();
       return;
