@@ -637,7 +637,7 @@ const TABLE = {
    }
   }
  },
- "fingerprint": 1312546987,
+ "fingerprint": 3074413338,
  "frame": [
   {
    "bytes": {
@@ -2899,73 +2899,6 @@ const TABLE = {
    "fields": [
     {
      "count": 1,
-     "name": "lat_e7",
-     "offset": 0,
-     "type": "i32",
-     "unit": "deg*1e-7"
-    },
-    {
-     "count": 1,
-     "name": "lon_e7",
-     "offset": 4,
-     "type": "i32",
-     "unit": "deg*1e-7"
-    },
-    {
-     "count": 1,
-     "name": "h_msl_mm",
-     "offset": 8,
-     "type": "i32",
-     "unit": "mm"
-    },
-    {
-     "count": 1,
-     "name": "itow_ms",
-     "offset": 12,
-     "type": "u32",
-     "unit": "ms"
-    },
-    {
-     "count": 1,
-     "name": "wake_seq",
-     "offset": 16,
-     "type": "u32",
-     "unit": "1"
-    },
-    {
-     "count": 1,
-     "name": "fix_type",
-     "offset": 20,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "bits": {
-      "have": 0
-     },
-     "count": 1,
-     "name": "flags",
-     "offset": 21,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 1,
-     "name": "pad0",
-     "offset": 22,
-     "type": "u16",
-     "unit": "1"
-    }
-   ],
-   "id": 1064,
-   "kind": "bus",
-   "name": "last_fix",
-   "size": 24
-  },
-  {
-   "fields": [
-    {
-     "count": 1,
      "enum": {
       "fast_blink": 2,
       "off": 0,
@@ -3219,7 +3152,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "count": 80,
+     "count": 72,
      "name": "restart",
      "offset": 8,
      "type": "u8",
@@ -3228,7 +3161,14 @@ const TABLE = {
     {
      "count": 52,
      "name": "fix",
-     "offset": 88,
+     "offset": 80,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 16,
+     "name": "nav",
+     "offset": 132,
      "type": "u8",
      "unit": "1"
     },
@@ -3236,20 +3176,21 @@ const TABLE = {
      "bits": {
       "closed": 3,
       "have_fix": 1,
+      "have_nav": 5,
       "have_restart": 0,
       "resumed": 2,
       "skipped": 4
      },
      "count": 1,
      "name": "flags",
-     "offset": 140,
+     "offset": 148,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 3,
      "name": "pad0",
-     "offset": 141,
+     "offset": 149,
      "type": "u8",
      "unit": "1"
     }
@@ -3257,7 +3198,7 @@ const TABLE = {
    "id": 1059,
    "kind": "bus",
    "name": "log_recovery",
-   "size": 144
+   "size": 152
   },
   {
    "fields": [
@@ -3522,6 +3463,55 @@ const TABLE = {
   {
    "fields": [
     {
+     "count": 1,
+     "name": "pad_baro_m",
+     "offset": 0,
+     "type": "f32",
+     "unit": "m"
+    },
+    {
+     "count": 1,
+     "name": "pad_msl_m",
+     "offset": 4,
+     "type": "f32",
+     "unit": "m"
+    },
+    {
+     "count": 1,
+     "name": "pad_msl_sigma_m",
+     "offset": 8,
+     "type": "f32",
+     "unit": "m"
+    },
+    {
+     "bits": {
+      "baro": 0,
+      "msl": 1,
+      "msl_low": 3,
+      "real": 2
+     },
+     "count": 1,
+     "name": "flags",
+     "offset": 12,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 3,
+     "name": "pad0",
+     "offset": 13,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 1091,
+   "kind": "bus",
+   "name": "nav_pad",
+   "size": 16
+  },
+  {
+   "fields": [
+    {
      "count": 4,
      "name": "q_nb",
      "offset": 0,
@@ -3776,31 +3766,15 @@ const TABLE = {
      "unit": "us"
     },
     {
-     "count": 1,
-     "name": "pad_alt_m",
-     "offset": 16,
-     "type": "f32",
-     "unit": "m"
-    },
-    {
-     "count": 1,
-     "name": "pad_bias_m",
-     "offset": 20,
-     "type": "f32",
-     "unit": "m"
-    },
-    {
      "bits": {
       "armed": 0,
-      "pad_alt": 5,
-      "pad_follows_datum": 6,
       "ready_to_arm": 3,
       "retrieval_latch": 2,
       "warm_restart": 4
      },
      "count": 1,
      "name": "flags",
-     "offset": 24,
+     "offset": 16,
      "type": "u16",
      "unit": "1"
     },
@@ -3808,7 +3782,7 @@ const TABLE = {
      "count": 1,
      "enum_ref": "state",
      "name": "state",
-     "offset": 26,
+     "offset": 18,
      "type": "u8",
      "unit": "1"
     },
@@ -3816,7 +3790,7 @@ const TABLE = {
      "count": 1,
      "enum_ref": "retrieval_step",
      "name": "retrieval_step",
-     "offset": 27,
+     "offset": 19,
      "type": "u8",
      "unit": "1"
     },
@@ -3828,14 +3802,14 @@ const TABLE = {
       "not_installed": 0
      },
      "name": "guide",
-     "offset": 28,
+     "offset": 20,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 3,
      "name": "pad0",
-     "offset": 29,
+     "offset": 21,
      "type": "u8",
      "unit": "1"
     }
@@ -3843,7 +3817,7 @@ const TABLE = {
    "id": 1035,
    "kind": "bus",
    "name": "reported_state",
-   "size": 32
+   "size": 24
   },
   {
    "fields": [
@@ -4540,7 +4514,7 @@ const TABLE = {
    "fields": [
     {
      "count": 1,
-     "name": "alt_msl_m",
+     "name": "height_m",
      "offset": 0,
      "type": "f32",
      "unit": "m"
@@ -4610,7 +4584,7 @@ const TABLE = {
     },
     {
      "count": 1,
-     "name": "baro_bias_m",
+     "name": "msl_m",
      "offset": 56,
      "type": "f32",
      "unit": "m"
@@ -4631,8 +4605,8 @@ const TABLE = {
      "bits": {
       "acc": 4,
       "alt": 0,
-      "baro_bias": 5,
-      "hmsl": 6,
+      "msl": 5,
+      "pad": 6,
       "pos": 3,
       "vel_d": 1,
       "vel_ne": 2
@@ -4657,7 +4631,7 @@ const TABLE = {
     },
     {
      "count": 1,
-     "name": "pad0",
+     "name": "pos_fix_type",
      "offset": 63,
      "type": "u8",
      "unit": "1"
@@ -4839,71 +4813,57 @@ const TABLE = {
     },
     {
      "count": 1,
-     "name": "pad_alt_m",
-     "offset": 44,
-     "type": "f32",
-     "unit": "m"
-    },
-    {
-     "count": 1,
-     "name": "pad_bias_m",
-     "offset": 48,
-     "type": "f32",
-     "unit": "m"
-    },
-    {
-     "count": 1,
      "name": "event_seq",
-     "offset": 52,
+     "offset": 44,
      "type": "u32",
      "unit": "1"
     },
     {
      "count": 1,
      "name": "peak_alt_m",
-     "offset": 56,
+     "offset": 48,
      "type": "f32",
      "unit": "m"
     },
     {
      "count": 1,
      "name": "event_alt_agl_m",
-     "offset": 60,
+     "offset": 52,
      "type": "f32",
      "unit": "m"
     },
     {
      "count": 1,
      "name": "event_vz_up_mps",
-     "offset": 64,
+     "offset": 56,
      "type": "f32",
      "unit": "m/s"
     },
     {
      "count": 1,
      "name": "profile_active",
-     "offset": 68,
+     "offset": 60,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
      "name": "profile_stored",
-     "offset": 69,
+     "offset": 61,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
      "name": "last_cmd",
-     "offset": 70,
+     "offset": 62,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
      "name": "last_result",
-     "offset": 71,
+     "offset": 63,
      "type": "u8",
      "unit": "1"
     },
@@ -4912,34 +4872,32 @@ const TABLE = {
       "have_counter": 0,
       "have_last": 5,
       "launch": 4,
-      "pad_alt": 2,
-      "pad_bias": 3,
       "profile_stored": 1
      },
      "count": 1,
      "name": "flags",
-     "offset": 72,
+     "offset": 64,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
      "name": "event",
-     "offset": 73,
+     "offset": 65,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
      "name": "landing",
-     "offset": 74,
+     "offset": 66,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 5,
      "name": "pad1",
-     "offset": 75,
+     "offset": 67,
      "type": "u8",
      "unit": "1"
     }
@@ -4947,7 +4905,7 @@ const TABLE = {
    "id": 1056,
    "kind": "bus",
    "name": "trk_restart",
-   "size": 80
+   "size": 72
   },
   {
    "fields": [
@@ -5211,7 +5169,7 @@ const TABLE = {
    {
     "fields": [
      {
-      "const": 1312546987,
+      "const": 3074413338,
       "count": 1,
       "fingerprint": true,
       "name": "fingerprint",
@@ -5736,7 +5694,6 @@ const TABLE = {
   "health_command_outcome": 1071,
   "highg_sample": 258,
   "imu_sample": 257,
-  "last_fix": 1064,
   "led_request": 1060,
   "link_baud_change": 1299,
   "link_facts": 1076,
@@ -5755,6 +5712,7 @@ const TABLE = {
   "lora_uplink": 1284,
   "mag_sample": 259,
   "nav_correction": 514,
+  "nav_pad": 1091,
   "nav_state": 513,
   "park_flush": 1065,
   "power_level": 1046,
@@ -5807,7 +5765,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 57515,
+     "const": 54042,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6107,7 +6065,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 57515,
+     "const": 54042,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6205,7 +6163,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1312546987,
+     "const": 3074413338,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6801,7 +6759,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1312546987,
+     "const": 3074413338,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -7149,7 +7107,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1312546987,
+     "const": 3074413338,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -7559,7 +7517,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1312546987,
+     "const": 3074413338,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",

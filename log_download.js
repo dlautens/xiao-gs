@@ -703,10 +703,11 @@
     URL.revokeObjectURL(url);
   }
 
-  // GPS time starts 1980-01-06 UTC and does not step at leap seconds; UTC is 18 s behind it since 2017.
-  // The page is the one place GPS time becomes UTC (DESIGN.md, Time).
-  const GPS_EPOCH_MS = Date.UTC(1980, 0, 6);
-  const GPS_LEAP_S = 18;
+  // The log reader (flight_log.js) holds the page's one GPS-to-UTC rule: the epoch and the leap seconds, the
+  // log's own count where the log has one (DESIGN.md, Time).
+  const FL = globalThis.FlightLog || (typeof require === "function" ? require("./flight_log.js") : null);
+  if (!FL) throw new Error("the log reader is not loaded");
+  const GPS_EPOCH_MS = FL.GPS_EPOCH_MS;
   const US_PER_MS = 1000n;
   const PER_BILLION = 1000000000n;
   // The marker kind a reboot writes (proto/log_record.yaml) and the time model's flags (proto/topics/time_model.yaml).
@@ -752,7 +753,7 @@
     const us = startOf(records);
     const board = /^boot-\d+-(.+?)(-\d+)?$/.exec(named);
     if (us !== null && board) {
-      const d = new Date(GPS_EPOCH_MS + Number(us / US_PER_MS) - GPS_LEAP_S * 1000);
+      const d = new Date(GPS_EPOCH_MS + Number(us / US_PER_MS) - FL.leapS(records) * 1000);
       const p = function (n, w) { return String(n).padStart(w, "0"); };
       return p(d.getUTCFullYear(), 4) + p(d.getUTCMonth() + 1, 2) + p(d.getUTCDate(), 2) + "-" + p(d.getUTCHours(), 2) +
         p(d.getUTCMinutes(), 2) + p(d.getUTCSeconds(), 2) + "Z-" + board[1] + ".bin";
@@ -774,7 +775,7 @@
     this.timeZone = opts && opts.timeZone;
     this.locale = opts && opts.locale;
     this.msg = opts && opts.msg; // the generated codec, for a start read from the copy (startInLog)
-    this.starts = {}; // log id -> {offset, us}: the start read from the copy at that many bytes
+    this.starts = {}; // log id -> {offset, us, leap}: the start and leap seconds read from the copy at that many bytes
     this.status = null;
     this.up = false; // the Tracker answered the status read on this connection
     this.link = "idle"; // idle | listening | connecting | up | not_heard | cant (WEB.md, The links)
@@ -999,15 +1000,15 @@
     const r = this.copies[logId];
     if (r) this.saved[logId] = r.offset;
   };
-  // The GPS start read from the page's copy of a log, read again only when the copy has grown.
-  Session.prototype.copyStart = function (logId) {
+  // The GPS start and the leap seconds read from the page's copy of a log, read again only when the copy has
+  // grown. null with no copy yet.
+  Session.prototype.copyTime = function (logId) {
     const r = this.copies[logId];
     if (!r || r.offset === 0) return null;
     const seen = this.starts[logId];
-    if (seen && seen.offset === r.offset) return seen.us;
-    const us = startInLog(r.bytes(), this.msg);
-    this.starts[logId] = { offset: r.offset, us: us };
-    return us;
+    if (seen && seen.offset === r.offset) return seen;
+    const records = codec(this.msg).decodeLog(r.bytes()).records;
+    return (this.starts[logId] = { offset: r.offset, us: startOf(records), leap: FL.leapS(records) });
   };
   // A log's start: GPS time shown in the phone's local time once the rocket had a fix, otherwise time
   // since boot. Storage gives no start for a log that resumed after a reboot; the page reads it from
@@ -1015,14 +1016,16 @@
   Session.prototype.startText = function (l, nowMs) {
     let us = l.startUs;
     let gps = l.gpsTime;
+    // The copy is read for the start when the list has none, and for its leap seconds once it is whole.
+    const copy = us === 0n || this.checked(l.logId) ? this.copyTime(l.logId) : null;
     if (us === 0n) {
-      us = this.copyStart(l.logId);
+      us = copy && copy.us;
       if (us === null) return this.checked(l.logId) ? "start time not in the log: no GPS time before the reboot" : "start time after download";
       gps = true;
     }
     const ms = Number(us / US_PER_MS);
     if (!gps) return "started " + Math.round(ms / 60000) + " min after boot";
-    const utc = GPS_EPOCH_MS + ms - GPS_LEAP_S * 1000;
+    const utc = GPS_EPOCH_MS + ms - (copy ? copy.leap : FL.LEAP_S) * 1000;
     const day = { year: "numeric", month: "numeric", day: "numeric", timeZone: this.timeZone };
     const same = new Intl.DateTimeFormat(this.locale, day).format(utc) === new Intl.DateTimeFormat(this.locale, day).format(nowMs);
     const o = { hour: "numeric", minute: "2-digit", timeZoneName: "short", timeZone: this.timeZone };

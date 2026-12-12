@@ -9,7 +9,6 @@
  * Browser: globalThis.GsEnvelope; Node: module.exports. */
 (function () {
   "use strict";
-  const TYPE_RAW_LORA_V2 = 2; // the type 2 envelope, age in centiseconds: older ground station firmware (#327)
   const AGE_NONE = 0xffff;
   const CS_PER_S = 100;
   const DS_PER_S = 10;
@@ -47,10 +46,9 @@
     const magic = head.fields.find(function (f) { return f.name === "magic"; }).const;
     if (h.magic !== magic) return { err: "bad envelope magic 0x" + h.magic.toString(16) };
     if (head.size + h.len > dv.byteLength) return { err: "truncated envelope, len " + h.len };
-    if (h.type === typeOf(Msg, "gs_command_report")) return parseCommand(Msg, dv, h.len);
+    if (h.type === typeOf(Msg, "gs_command_report")) return parseCommand(Msg, dv);
     if (h.type === typeOf(Msg, "gs_last_packet")) return parseLast(Msg, dv);
     if (h.type === typeOf(Msg, "gs_build")) return parseBuild(Msg, dv);
-    if (h.type === TYPE_RAW_LORA_V2) return { err: "packet envelope type 2 (ground station firmware is older than this page)" };
     if (h.type !== typeOf(Msg, "gs_envelope")) return { err: "envelope type " + h.type + " not handled", skip: true };
     let m;
     try {
@@ -81,11 +79,7 @@
   }
 
   // Type 3: the relay's one command hold (proto/gs_command_report.yaml).
-  // Version 1 of the report had len 14 and a channel byte; this page reads version 2 only, so an older ground
-  // station's report is refused rather than read at the wrong offsets.
-  const V1_COMMAND_LEN = 14;
-  function parseCommand(Msg, dv, len) {
-    if (len === V1_COMMAND_LEN) return { err: "command report version 1 (ground station firmware is older than this page)" };
+  function parseCommand(Msg, dv) {
     const d = decodePrefix(Msg, "gs_command_report", dv);
     if (d.err) return { err: d.err };
     const m = d.msg;
@@ -293,7 +287,10 @@
     if (!this.connected() || !this.fix.due()) return null;
     return this.write(encodePhoneLocation(this.Msg, this.fix.take()));
   };
-  // Downlink loss from seq gaps. Counts each new seq once; wraps at 16 bits.
+  // Downlink loss from seq gaps (WEB.md, Links and sim). The Tracker keeps seq across wakes and restarts and starts it
+  // at 0 only with a new log (#1459), so any forward gap is loss, and a backward jump is a new log or
+  // a restart and starts a new count. A wrap at 16 bits is a backward jump too: it comes after days of sending, and
+  // only packets lost right across it go uncounted. Counts each new seq once.
   function LossCounter() {
     this.last = null;
     this.got = 0;
@@ -301,10 +298,7 @@
   }
   LossCounter.prototype.add = function (seq) {
     if (this.last === seq) return;
-    if (this.last !== null) {
-      const gap = (seq - this.last - 1 + 65536) % 65536;
-      if (gap < 1000) this.missed += gap; // a larger jump is a tracker reboot, not loss
-    }
+    if (this.last !== null && seq > this.last) this.missed += seq - this.last - 1;
     this.last = seq;
     this.got += 1;
   };

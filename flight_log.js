@@ -2,12 +2,20 @@
  * Records are read with the generated codec (proto/gen/htg4_msg.js, decodeLog); this file only
  * decides what each record means for the picture. It reads the bus-topic records the logger
  * records (trk_nav, trk_baro, gps_pvt, reported_state, trk_event, valid_command, time_model) and the
- * log's own marks, header, name and text lines. trk_nav's altitude is alt_msl_m (mean sea level); the picture's
- * navigation height is above the pad. */
+ * log's own marks, header, name and text lines. trk_nav's height is already above the pad (nav owns the pad,
+ * tracker/navigation.md), so the picture draws it as it is. */
 (function (root) {
   "use strict";
 
   const GPS_EPOCH_MS = Date.UTC(1980, 0, 6), WEEK_S = 604800;
+  // GPS time is ahead of UTC by the leap seconds (DESIGN.md, Time: the page is the one place GPS time becomes UTC).
+  // A log's own count is its newest valid gps_week; LEAP_S, the count since 2017, only when the log has none.
+  const LEAP_S = 18;
+  function leapS(records) {
+    let leap = LEAP_S;
+    records.forEach(function (r) { if (r.name === "gps_week" && r.values && r.values.rx_valid) leap = r.values.leap_s; });
+    return leap;
+  }
   const COMMAND_NAMES = { arm: "Arm", disarm: "Disarm", unlock: "Rocket found, unlock", ack_warning: "Ack warning",
     sim_on: "Sim on", sim_off: "Sim off", sim_boost: "Sim launch", find_ble: "Turn on rocket Bluetooth", find_beeper: "Beep",
     retrieval_profile: "Retrieval profile", keepalive: "Keepalive" };
@@ -40,13 +48,14 @@
     // window's held samples land after newer records, so pass 2 reads them in clock-time order.
     const TM = bus("time_model"), GPS = bus("gps_pvt"), MARK = logType("marker");
     const restartOf = new Array(recs.length), reboots = [], fits = [[]], fixes = [[]], weeks = [null];
-    let week = null, leap = 18;
+    let week = null;
+    const leap = leapS(recs);
     recs.forEach(function (r, i) {
       const s = Number(r.t_us) / 1e6, v = r.values;
       if (v && r.name === "marker" && en(MARK, "kind", v.kind) === "reboot") { reboots.push(s); fits.push([]); fixes.push([]); weeks.push(null); }
       const k = restartOf[i] = reboots.length;
       if (!v) return;
-      if (r.name === "gps_week" && v.rx_valid) { week = weeks[k] = v.week; leap = v.leap_s; }
+      if (r.name === "gps_week" && v.rx_valid) week = weeks[k] = v.week;
       if (r.name === "gps_pvt" && en(GPS, "fix_type", v.fix_type) !== "none") fixes[k].push(v.itow_ms / 1000 - s);
       if (r.name === "time_model" && bit(TM, "flags", v.flags, "valid")) {
         fits[k].push({ s: s, off: Number(v.gps_offset_us) / 1e6, rate: Number(v.rate_ppb) / 1e9 });
@@ -76,7 +85,7 @@
 
     // Pass 2: sort each record into the flight's series, in clock-time order, on log time (clock time
     // less the first record's clock time, plus its board time).
-    const nav = { t: [], alt: [], vs: [], poor: [] }, navBias = [], pads = [], baro = { t: [], alt: [] };
+    const nav = { t: [], alt: [], vs: [], poor: [] }, baro = { t: [], alt: [] };
     const gps = { t: [], lat: [], lon: [], h: [], sv: [], hdop: [] }, noFix = [];
     const states = [], events = [], marks = [], text = [], byNumber = {}, cmdList = [], counts = {};
     let meta = { demo: false, sim: false, name: "", logId: null, board: "", firmware: "", launchUtcMs: null,
@@ -103,9 +112,8 @@
         case "log_name": meta.name = ascii(v.name.slice(0, v.name_len)); break;
         case "trk_nav": {
           if (!bit(L.nav, "valid", v.valid, "alt")) break;
-          nav.t.push(t); nav.alt.push(v.alt_msl_m);
-          navBias.push(bit(L.nav, "valid", v.valid, "baro_bias") ? v.baro_bias_m : null);
-          meta.navFrame = "msl";
+          nav.t.push(t); nav.alt.push(v.height_m);
+          meta.navFrame = "pad";
           nav.vs.push(bit(L.nav, "valid", v.valid, "vel_d") ? -v.vel_n_mps[2] : NaN);
           nav.poor.push(en(L.nav, "quality", v.quality) !== "good");
           break;
@@ -121,13 +129,6 @@
         case "reported_state": {
           const s = en(L.st, "state", v.state);
           if (s && (!states.length || states[states.length - 1].s !== s)) states.push({ t: t, s: s });
-          if (typeof v.pad_alt_m === "number" && field(L.st, "flags").bits.pad_alt !== undefined &&
-              bit(L.st, "flags", v.flags, "pad_alt")) {
-            // v8 names the nav frame the pad is in while it follows nav's datum on the pad (proto reported_state).
-            const follows = typeof v.pad_bias_m === "number" && field(L.st, "flags").bits.pad_follows_datum !== undefined &&
-              bit(L.st, "flags", v.flags, "pad_follows_datum");
-            pads.push({ t: t, m: v.pad_alt_m, bias: follows ? v.pad_bias_m : null });
-          }
           break;
         }
         case "trk_decision": oldStates.push({ t: t, s: en(L.dec, "to_state", v.to_state) }); break;
@@ -189,30 +190,13 @@
     const commands = cmdList.map(function (c) { c.t -= t0; return c; });
     marks.sort(function (a, b) { return a.t - b.t; });
 
-    // Heights become height above the pad. Barometer and GPS use what each read just before launch.
-    // Navigation uses flight's pad altitude when the log has one (nav's altitude minus that pad, in
-    // whichever frame the record used). A mean-sea-level record with no pad altitude uses the same
-    // pre-launch reading. An older above-ground record with no pad altitude is already that height.
+    // Heights become height above the pad. Barometer and GPS use what each read just before launch;
+    // navigation's is already above the pad.
     const before = function (ts, vs) {
       const out = [];
       for (let k = 0; k < ts.length; k++) if (launch ? (ts[k] > -60 && ts[k] < -1) : k < 20) out.push(vs[k]);
       return out.length ? out : vs.slice(0, 1);
     };
-    if (nav.t.length && pads.length) {
-      // The pad flight had sent by then, shifted into this record's frame by flight's rule (tracker/flight.md,
-      // Outputs): a state is stamped when flight publishes it, after the result that moved its pad (#958).
-      const padAt = function (tRel, bias) {
-        const abs = tRel + t0;
-        let p = null;
-        for (let i = 0; i < pads.length; i++) if (pads[i].t <= abs) p = pads[i]; else break;
-        if (p === null) p = pads[0];
-        return p.bias !== null && bias !== null ? p.m - (bias - p.bias) : p.m;
-      };
-      for (let k = 0; k < nav.alt.length; k++) nav.alt[k] -= padAt(nav.t[k], navBias[k]);
-    } else if (nav.t.length) {
-      const ref = median(before(nav.t, nav.alt));
-      for (let k = 0; k < nav.alt.length; k++) nav.alt[k] -= ref;
-    }
     const baroRef = median(before(baro.t, baro.alt)), gpsRef = median(before(gps.t, gps.h));
     for (let k = 0; k < baro.alt.length; k++) baro.alt[k] -= baroRef;
     for (let k = 0; k < gps.h.length; k++) gps.h[k] -= gpsRef;
@@ -260,6 +244,6 @@
     };
   }
 
-  root.FlightLog = { build: build };
+  root.FlightLog = { build: build, leapS: leapS, LEAP_S: LEAP_S, GPS_EPOCH_MS: GPS_EPOCH_MS };
   if (typeof module !== "undefined") module.exports = root.FlightLog;
 })(typeof window !== "undefined" ? window : globalThis);

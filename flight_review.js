@@ -3,7 +3,7 @@
  * The flight object (what the log reader hands this file; tools/flight_review_demo.js builds one for tests):
  *   meta     {name, logId, board, firmware, sim, demo, launchUtcMs (null if unknown), bytes, skippedBytes,
  *             restarts, navFromBaro, noLaunch,
- *             navFrame  "msl" when the log has navigation records, null when navigation is absent.
+ *             navFrame  "pad" when the log has navigation records, null when navigation is absent.
  *                       alt below is height above the pad}
  *   pad      {lat, lon, hMsl}          hMsl is the pad's height above mean sea level
  *   tStart, tEnd                       seconds from Launch, like every t below
@@ -569,7 +569,7 @@
     kv("fr-gpsfacts", "Worst DOP in flight", flightDop.length ? Math.max.apply(null, flightDop).toFixed(1) : "—");
     kv("fr-logfacts", "Log", (f.meta.logId === null ? "—" : "#" + f.meta.logId) + (f.meta.board ? ", " + f.meta.board : ""));
     kv("fr-logfacts", "Firmware", f.meta.firmware || "—");
-    if (f.meta.navFrame === "msl") kv("fr-logfacts", "Navigation altitude", "mean sea level in the log, drawn as height above the pad");
+    if (f.meta.navFrame === "pad") kv("fr-logfacts", "Navigation altitude", "height above the pad, as navigation measured it");
     kv("fr-logfacts", "Size", (f.meta.bytes / 1024).toFixed(0) + " KiB");
     kv("fr-logfacts", "Length", fmtDur(f.tEnd - f.tStart));
     kv("fr-logfacts", "Damaged bytes skipped", String(f.meta.skippedBytes), f.meta.skippedBytes ? "v-warn" : "");

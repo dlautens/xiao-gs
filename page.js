@@ -34,7 +34,7 @@
   }
   const gs = new GsEnvelope.GsLink(HTG4Msg, { svc: SVC, down: DOWN, up: UP }, {
     onEnvelope: function (env) { viewer.onEnvelope(env, now()); draw(); },
-    onState: function (text, ble) { setSt(text, ble); },
+    onState: function (text, ble) { setSt(text, ble); if (ble === "disconnected") redial(gs.dev); },
     now: function () { return Date.now(); },
   });
   // The Tracker: its own Bluetooth link, for the logs, the unlock and the flight profile, and its line at the top.
@@ -150,6 +150,26 @@
     setSt("", "listening");
     if (await LogDownload.heard(dev)) return gs.open(dev);
     setSt("", "not_heard");
+  }
+
+  // After a drop mid-session the page connects the same ground station again on its own, while it is open and with no
+  // device list (GS.md, On the phone; WEB.md, Waits): listen for it, connect, and after a miss try again in 2 s,
+  // doubling to 30 s. Connect on its line still opens the list meanwhile.
+  let redialing = false;
+  async function redial(dev) {
+    if (redialing) return;
+    redialing = true;
+    for (let waitMs = 2000; !gs.connected(); waitMs = Math.min(2 * waitMs, 30000)) {
+      setSt("", "listening", "link dropped");
+      let why = "not heard";
+      if (await LogDownload.heard(dev)) {
+        try { await gs.open(dev); break; } catch (e) { why = String(e.message || e); }
+      }
+      if (gs.connected()) break; // he connected it from the device list meanwhile
+      setSt("", "idle", "Link dropped, trying again in " + waitMs / 1000 + " s: " + why);
+      await new Promise(function (ok) { setTimeout(ok, waitMs); });
+    }
+    redialing = false;
   }
 
   if (!navigator.bluetooth) setSt("", "cant");
