@@ -703,7 +703,7 @@
   // Why, when the short word does not say it all: one line under it, the whole of it after a tap (whyOpen).
   const LINK_WHY = {
     cant: "This browser has no Web Bluetooth: use Chrome over HTTPS.",
-    quiet: "Out of range, or this phone needs pairing: tap Connect and pick it.",
+    quiet: "Out of range, or no PIN prompt? Pair it in this device's Bluetooth settings first, with the PIN, then Connect.",
     not_heard: "Out of range or off. Tap Connect to pick it.",
   };
   // The ground station's link as a row of the link cards.
@@ -716,7 +716,8 @@
   Viewer.prototype.gsLineHtml = function (nowMs) {
     const s = this.gsLink(nowMs);
     const word = s === "quiet" ? "no answer " + ageText((nowMs - (this.heard ? this.heardMs : this.bleAtMs)) / 1000) : LINK_WORDS[s];
-    const why = [LINK_WHY[s], s === "answering" ? "" : this.bleText].filter(Boolean).join(" ");
+    const whyText = LINK_WHY[s];
+    const why = [whyText, s === "answering" ? "" : this.bleText].filter(Boolean).join(" ");
     const tap = s === "idle" || s === "not_heard" || s === "quiet";
     return '<div class="lk lk-' + s + '"><div class="lkrow"><span><b>Ground station:</b> ' + esc(word) + "</span>" +
       (tap ? '<button type="button" data-link="gs">Connect</button>' : "") + "</div>" +

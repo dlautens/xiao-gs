@@ -4,6 +4,7 @@
  * Wire layout is proto/trk_ble_command.yaml, trk_ble_chunk.yaml and trk_ble_status.yaml (the status states the
  * Tracker's protocol fingerprint, and the generated decoder refuses another protocol's;
  * storage's verdict on a mark copied or delete is trk_ble_verdict.yaml;
+ * the text-log settings are trk_ble_textlog_write.yaml and trk_ble_textlog.yaml;
  * docs/design/board/tracker/channels.md, Log download). Browser: globalThis.LogDownload. Node: module.exports.
  * The page saves the file in the browser. It does not upload it anywhere. */
 (function () {
@@ -15,7 +16,10 @@
   const DATA = "8aa1c004-c0de-4b1e-9a11-58414f2d4753";
   const UNLOCK = "8aa1c005-c0de-4b1e-9a11-58414f2d4753";
   const PROFILE = "8aa1c006-c0de-4b1e-9a11-58414f2d4753"; // the flight profile (trk_ble_profile*.yaml, #778)
+  const TEXTLOG = "8aa1c007-c0de-4b1e-9a11-58414f2d4753"; // text-log settings (trk_ble_textlog*.yaml, #830)
   const VERDICT = "8aa1c008-c0de-4b1e-9a11-58414f2d4753"; // storage's verdict on a mark copied or delete (trk_ble_verdict.yaml, #1077)
+  // The page's words for the text logger's two paths, in its order (proto/trk_ble_textlog_write.yaml).
+  const TEXTLOG_PATHS = ["Bench (USB)", "Flight log"];
   const JUDGED_POLL_MS = 200;
   const JUDGED_POLLS = 10;
   function viewOf(buf) {
@@ -63,6 +67,13 @@
   const LOG_FLAG = bitsOf(C.fieldOf("trk_ble_status", "log_flags"));
   const ROOM = bitsOf(C.fieldOf("trk_ble_status", "room"));
   const LIST_MAX = C.fieldOf("trk_ble_status", "log_id").count;
+  // The text logger's level names by value (proto/trk_ble_textlog.yaml).
+  const TEXTLOG_LEVELS = (function () {
+    const e = C.enumOf(C.fieldOf("trk_ble_textlog", "level"));
+    const names = [];
+    Object.keys(e).forEach(function (k) { names[e[k]] = k; });
+    return names;
+  })();
   function parseStatus(buf, M) {
     let m;
     try {
@@ -180,7 +191,51 @@
     return name && VERDICT_WORDS[name] ? VERDICT_WORDS[name] : "answered with code " + code;
   }
 
-  // A judged write on a Tracker characteristic (the flight profile): write body once,
+  // The text-log characteristic's read (proto/trk_ble_textlog.yaml): each path as the Tracker's text logger holds
+  // it, whether it refuses changes now, and the last write's answer. The page keeps nothing of its own.
+  function parseTextlog(buf, M) {
+    const codecOf = codec(M);
+    let m;
+    try {
+      m = codecOf.decodeWire("trk_ble_textlog", bytesOf(buf));
+    } catch (e) {
+      return { err: "not text-log settings: " + String(e.message || e) };
+    }
+    const paths = [];
+    for (let i = 0; i < TEXTLOG_PATHS.length; i++) {
+      paths.push({ enabled: m.enabled[i] !== 0, level: m.level[i], rate: m.budget_rate[i], burst: m.budget_burst[i] });
+    }
+    const flags = codecOf.bitNames(codecOf.fieldOf("trk_ble_textlog", "flags"), m.flags);
+    return {
+      locked: flags.indexOf("locked") >= 0, judged: flags.indexOf("judged") >= 0,
+      result: codecOf.enumName(codecOf.fieldOf("trk_ble_textlog", "result"), m.result), writeId: m.write_id, paths: paths,
+    };
+  }
+
+  // One path's whole setting as the phone writes it: req = {writeId, path, level, enabled, rate, burst}.
+  function encodeTextlogWrite(req, M) {
+    return codec(M).encodeWire("trk_ble_textlog_write", {
+      path: req.path, level: req.level, flags: req.enabled ? 1 : 0,
+      write_id: req.writeId >>> 0, budget_rate: req.rate >>> 0, budget_burst: req.burst >>> 0,
+    });
+  }
+
+  // Write one path's setting and read the text logger's answer (exchangeJudged).
+  function exchangeTextlog(ch, req, waitMs, M) {
+    return exchangeJudged(ch, encodeTextlogWrite(req, M), function (got) { return parseTextlog(got, M); }, req.writeId, waitMs);
+  }
+
+  // The Tracker's answer to a text-log write, as the line the page shows.
+  function textlogAnswerText(p) {
+    if (p.err) return "Text-log change not sent: " + p.err;
+    const r = p.result;
+    if (r === "applied") return "Text-log change applied.";
+    if (r === "locked") return "Refused: text-log changes are locked from arm until the rocket is unlocked.";
+    if (r === "bad_write") return "Refused: the Tracker did not accept that setting.";
+    return "The Tracker gave no answer to the text-log change.";
+  }
+
+  // A judged write on a Tracker characteristic (the flight profile, the text-log settings): write body once,
   // then read until the read names this write. The characteristic holds the last write judged, so the read
   // repeats until its write_id is this write's. parse(bytes) gives {err} or {judged, writeId, ...}. Resolves
   // the parsed read, or {err}. The Tracker decides; the page only shows its answer and never resends.
@@ -291,7 +346,7 @@
   function Tracker(hooks) {
     this.hooks = hooks;
     this.dev = null;
-    this.chr = null; // { status, commands, data, unlock, profile, verdict }
+    this.chr = null; // { status, commands, data, unlock, profile, textlog, verdict }
     this.watched = null;
     this.writing = Promise.resolve();
     this.listening = false; // listening for the known Tracker before the reload's connect
@@ -384,6 +439,7 @@
       data: await want(DATA),
       unlock: await want(UNLOCK),
       profile: await maybe(PROFILE),
+      textlog: await maybe(TEXTLOG),
       verdict: await maybe(VERDICT),
     };
     chr.status.addEventListener("characteristicvaluechanged", function (ev) { h.onStatus(parseStatus(ev.target.value), false); });
@@ -410,6 +466,9 @@
     h.onState(true, "", "up");
     // The flight profile's read, as bytes (flight_profile.js parses it), or null on a build with none.
     if (h.onProfile) h.onProfile(chr.profile ? bytesOf(await this.track(chr.profile.readValue())) : null);
+    if (h.onTextlog) {
+      h.onTextlog(chr.textlog ? parseTextlog(await this.track(chr.textlog.readValue())) : { err: "this Tracker link has no text-log settings" });
+    }
     return this.command(OP.list, 0, 0);
   };
   // The link's check (WEB.md, The links): while it is up, the status is read every CHECK_MS, so a link that died
@@ -440,6 +499,11 @@
   Tracker.prototype.judged = function (which, body, parse, writeId) {
     if (!this.connected() || !this.chr[which]) return Promise.resolve({ err: "not connected to the Tracker" });
     return this.track(exchangeJudged(this.chr[which], body, parse, writeId)).catch(function (e) { return { err: String(e.message || e) }; });
+  };
+  // One path's text-log setting; resolves the Tracker's answer (the parsed read) or {err}.
+  Tracker.prototype.setTextlog = function (req) {
+    if (!this.connected() || !this.chr.textlog) return Promise.resolve({ err: "not connected to the Tracker" });
+    return this.track(exchangeTextlog(this.chr.textlog, req)).catch(function (e) { return { err: String(e.message || e) }; });
   };
   // The rocket-found unlock, straight to the Tracker; resolves with its one-byte answer.
   Tracker.prototype.unlock = function () {
@@ -540,7 +604,7 @@
         return Promise.resolve({
           getCharacteristic: function (uuid) {
             const ch = parseInt(String(uuid).slice(7, 8), 16);
-            // The flight profile is not carried over the cable yet: as a build with none.
+            // The flight profile and the text-log settings are not carried over the cable: as a link with none.
             if (served.indexOf(ch) < 0) return Promise.reject(new Error("not over the cable"));
             if (!self.chars[ch]) self.chars[ch] = new CableChar(self, ch);
             return Promise.resolve(self.chars[ch]);
@@ -800,6 +864,10 @@
     this.verdicts = {}; // log id -> the words of storage's last verdict on it
     this.deleting = 0; // the log a delete storage accepted is erasing, until it leaves the list
     this.uncopied = {}; // log id -> storage said not copied: the next delete asks, whatever the list says
+    this.textlog = null; // the Tracker's last text-log read (parseTextlog), or {err}
+    this.textDraft = {}; // path index -> what the controls hold before Set; the page's only text-log state
+    this.textNote = ""; // the Tracker's answer to the last Set
+    this.writeId = (Date.now() >>> 0) || 1; // names each text-log write; the read answers with it
   }
   // The link changed (Tracker hooks.onState). link names the state; up alone means up or idle (tests).
   Session.prototype.setLink = function (up, text, link) {
@@ -811,7 +879,50 @@
       this.asked = 0;
       this.boardSending = false;
       this.requested = null;
+      this.textlog = null;
+      this.textDraft = {};
+      this.textNote = "";
     }
+  };
+  // The Tracker's text-log read, at connect and after each Set. The controls show it until he edits them.
+  Session.prototype.onTextlog = function (p) {
+    this.textlog = p;
+    if (!p.err) this.textDraft = {};
+  };
+  // A control changed: kept as the draft. The redraw patches the card and leaves the focused field alone.
+  Session.prototype.textlogEdit = function (path, field, value) {
+    const d = this.textDraft[path] || (this.textDraft[path] = {});
+    d[field] = value;
+  };
+  // What a path's controls show: the draft over the Tracker's setting.
+  Session.prototype.textlogShown = function (path) {
+    const have = this.textlog && !this.textlog.err ? this.textlog.paths[path] : null;
+    const d = this.textDraft[path] || {};
+    return {
+      enabled: d.enabled !== undefined ? d.enabled : have ? have.enabled : false,
+      level: d.level !== undefined ? d.level : have ? have.level : 0,
+      rate: d.rate !== undefined ? d.rate : have ? have.rate : 0,
+      burst: d.burst !== undefined ? d.burst : have ? have.burst : 0,
+    };
+  };
+  // Set on one path: the write to send, or null (and a note) when a number is not a whole byte count.
+  Session.prototype.textlogSet = function (path) {
+    const v = this.textlogShown(path);
+    const rate = Number(v.rate);
+    const burst = Number(v.burst);
+    const whole = function (n) { return Number.isInteger(n) && n >= 0 && n <= 0xffffffff; };
+    if (!(path >= 0 && path < TEXTLOG_PATHS.length) || !whole(rate) || !whole(burst)) {
+      this.textNote = "Byte budget: whole numbers of bytes, per second and for a burst.";
+      return null;
+    }
+    this.writeId = (this.writeId + 1) >>> 0 || 1;
+    this.textNote = "";
+    return { writeId: this.writeId, path: path, level: Number(v.level), enabled: !!v.enabled, rate: rate, burst: burst };
+  };
+  // The Tracker's answer to a Set: its line, and the settings it now holds.
+  Session.prototype.textlogAnswered = function (p) {
+    this.textNote = textlogAnswerText(p);
+    if (!p.err) this.onTextlog(p);
   };
   // Storage's verdict, notified for each mark copied or delete. It answers the request this page sent when its op and
   // log match; any other (a request from the console, a late one) is not shown. A refusal changes nothing, so this
@@ -1088,7 +1199,7 @@
   // Why, when the short word does not say it all: one line under it, the whole of it after a tap (whyOpen).
   const LINK_WHY = {
     cant: "This browser has no Web Bluetooth: use Chrome over HTTPS.",
-    quiet: "Out of range, or this phone needs pairing: tap Disconnect, then Connect and pick it.",
+    quiet: "Out of range, or no PIN prompt? Pair it in this device's Bluetooth settings first, with the PIN, then Connect.",
     not_heard: "Out of range or its Bluetooth is off. In Retrieval, Turn on rocket Bluetooth first.",
   };
   // The Tracker's line at the top of every screen: its state in words, and the one tap that can help.
@@ -1096,12 +1207,42 @@
   Session.prototype.lineHtml = function (nowMs) {
     const s = this.linkState(nowMs);
     const word = s === "quiet" ? "no answer " + Math.round((nowMs - this.waiting) / 1000) + " s" : LINK_WORDS[s];
-    const why = [LINK_WHY[s], s === "up" ? "" : this.state].filter(Boolean).join(" ");
+    const whyText = LINK_WHY[s];
+    const why = [whyText, s === "up" ? "" : this.state].filter(Boolean).join(" ");
     const btn = function (act, label) { return '<button type="button" data-log="' + act + '" data-id="0">' + label + "</button>"; };
     const taps = s === "up" || s === "quiet" ? btn("disconnect", "Disconnect") :
       s === "idle" || s === "not_heard" ? btn("connect", "Connect") + (this.cable ? btn("cable", "By cable") : "") : "";
     return '<div class="lk lk-' + s + '"><div class="lkrow"><span><b>Tracker:</b> ' + esc(word) + "</span>" + taps + "</div>" +
       (why ? '<p class="why' + (this.whyOpen ? " open" : "") + '" data-why="trk">' + esc(why) + "</p>" : "") + "</div>";
+  };
+  // The text-log card: each path as the Tracker holds it, and one Set per path. The text logger judges;
+  // the page shows its answer (channels.md, Text log settings).
+  Session.prototype.textlogHtml = function () {
+    const t = this.textlog;
+    let out = "<h2>Text logs</h2>";
+    if (!t) return out + '<p class="note">Reading the text-log settings.</p>';
+    if (t.err) return out + '<p class="note bad">' + esc(t.err) + "</p>";
+    out += '<div class="card fp">';
+    if (t.locked) {
+      out += '<p class="note bad">Locked: the Tracker refuses text-log changes from arm until the rocket is unlocked.</p>';
+    }
+    for (let i = 0; i < TEXTLOG_PATHS.length; i++) {
+      const v = this.textlogShown(i);
+      const id = ' data-path="' + i + '"';
+      const levels = TEXTLOG_LEVELS.map(function (name, n) {
+        return '<option value="' + n + '"' + (Number(v.level) === n ? " selected" : "") + ">" + name + "</option>";
+      }).join("");
+      out += '<div class="row"><span class="k">' + esc(TEXTLOG_PATHS[i]) + '</span><span class="v">' +
+        (t.paths[i].enabled ? "on" : "off") + ", " + TEXTLOG_LEVELS[t.paths[i].level] + ", " + t.paths[i].rate + " B/s, burst " +
+        t.paths[i].burst + " B</span></div>" +
+        '<div class="btns"><label><input type="checkbox" data-tl="enabled"' + id + (v.enabled ? " checked" : "") + "> on</label>" +
+        '<label>level <select data-tl="level"' + id + ">" + levels + "</select></label>" +
+        '<label>B/s <input type="number" min="0" step="1" inputmode="numeric" data-tl="rate"' + id + ' value="' + esc(v.rate) + '"></label>' +
+        '<label>burst B <input type="number" min="0" step="1" inputmode="numeric" data-tl="burst"' + id + ' value="' + esc(v.burst) + '"></label>' +
+        '<button type="button" data-tl="set"' + id + ">Set</button></div>";
+    }
+    out += "</div>";
+    return out + (this.textNote ? '<p class="note">' + esc(this.textNote) + "</p>" : "");
   };
   // The Tracker's logs as HTML. Buttons carry data-log (the action) and data-id (the log); the bond button carries
   // data-bond. A list the Tracker has not answered shows as unanswered, never as empty.
@@ -1121,6 +1262,7 @@
     }).join("") + "</div>";
     out += statusReasons(st.flags).map(function (t) { return '<p class="note bad">' + esc(t) + "</p>"; }).join("");
     const tail = (this.note ? '<p class="note">' + esc(this.note) + "</p>" : "") + (this.err ? '<p class="note bad">' + esc(this.err) + "</p>" : "") +
+      this.textlogHtml() +
       '<h2>Paired phones</h2><div class="btns"><button type="button" class="refuse" data-bond="forget">Forget other phones</button></div>';
     if (!this.listed) return out + '<p class="note">Asked the Tracker for its logs: no answer yet.</p>' + tail;
     if (st.logs.length === 0) return out + '<p class="note">No log on the Tracker.</p>' + tail;
@@ -1208,13 +1350,28 @@
       },
       onState: function (up, text, link) { session.setLink(up, text, link); room(); if (onLink) onLink(up); draw(); },
       onVerdict: function (v) { session.onVerdict(v); draw(); },
+      onTextlog: function (p) { session.onTextlog(p); draw(); },
       onProfile: more.onProfile,
     });
+    const edited = function (ev) {
+      const c = ev.target.closest && ev.target.closest("[data-tl]");
+      if (!c || c.dataset.tl === "set") return;
+      session.textlogEdit(Number(c.dataset.path), c.dataset.tl, c.type === "checkbox" ? c.checked : c.value);
+    };
+    el.addEventListener("input", edited);
+    el.addEventListener("change", edited);
     const failed = function (e) {
       session.setLink(false, String(e.message || e), "idle");
       draw();
     };
     document.addEventListener("click", function (ev) {
+      const set = ev.target.closest("button[data-tl]");
+      if (set) {
+        const req = session.textlogSet(Number(set.dataset.path));
+        if (req) tracker.setTextlog(req).then(function (p) { session.textlogAnswered(p); draw(); });
+        draw();
+        return;
+      }
       if (ev.target.closest("[data-why=trk]")) {
         session.whyOpen = !session.whyOpen;
         return draw();
@@ -1272,7 +1429,12 @@
     VERDICT: VERDICT,
     encodeUnlock: encodeUnlock,
     PROFILE: PROFILE,
+    TEXTLOG: TEXTLOG,
     exchangeJudged: exchangeJudged,
+    parseTextlog: parseTextlog,
+    encodeTextlogWrite: encodeTextlogWrite,
+    exchangeTextlog: exchangeTextlog,
+    textlogAnswerText: textlogAnswerText,
     reviewAddress: reviewAddress,
     exchangeUnlock: exchangeUnlock,
     heard: heard,
