@@ -137,7 +137,7 @@
       }
       await gs.open(dev);
     } catch (e) {
-      setSt("", "idle", String(e.message || e));
+      setSt("", "idle", LogDownload.failText(e));
     }
   }
 
@@ -163,7 +163,7 @@
       setSt("", "listening", "link dropped");
       let why = "not heard";
       if (await LogDownload.heard(dev)) {
-        try { await gs.open(dev); break; } catch (e) { why = String(e.message || e); }
+        try { await gs.open(dev); break; } catch (e) { why = LogDownload.failText(e); }
       }
       if (gs.connected()) break; // he connected it from the device list meanwhile
       setSt("", "idle", "Link dropped, trying again in " + waitMs / 1000 + " s: " + why);
@@ -174,7 +174,7 @@
 
   if (!navigator.bluetooth) setSt("", "cant");
   else if (!hilTestMode()) {
-    reconnect().catch(function (e) { setSt("", "idle", String(e.message || e)); });
+    reconnect().catch(function (e) { setSt("", "idle", LogDownload.failText(e)); });
     trk.reconnect();
   }
   const ticking = setInterval(tick, 1000);

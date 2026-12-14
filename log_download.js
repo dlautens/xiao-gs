@@ -370,6 +370,14 @@
     const self = this;
     return Object.keys(this.pending).reduce(function (m, k) { return m && m < self.pending[k] ? m : self.pending[k]; }, this.failedAt);
   };
+  // Chrome's Web Bluetooth errors are the same for a forget, a board out of range, and a dropped GATT
+  // (WEB.md, The links). The line shows those in words; Connect opens the device list and pairs again.
+  function failText(err) {
+    const m = String((err && err.message) || err || "");
+    if (/\bGATT\b|no longer in range/i.test(m))
+      return LINK_WHY.quiet;
+    return m;
+  }
   // Chrome connects a device with no device list only once its own scan has heard it (WEB.md, Waits): listen for one
   // advertisement, up to HEARD_MS. Resolves true when heard, and at once where Chrome has no watchAdvertisements or
   // refuses it, so the connect runs and shows its own error; false only when the wait runs out.
@@ -1361,7 +1369,7 @@
     el.addEventListener("input", edited);
     el.addEventListener("change", edited);
     const failed = function (e) {
-      session.setLink(false, String(e.message || e), "idle");
+      session.setLink(false, failText(e), "idle");
       draw();
     };
     document.addEventListener("click", function (ev) {
@@ -1438,6 +1446,7 @@
     reviewAddress: reviewAddress,
     exchangeUnlock: exchangeUnlock,
     heard: heard,
+    failText: failText,
     HEARD_MS: HEARD_MS,
     QUIET_MS: QUIET_MS,
     CHECK_MS: CHECK_MS,
