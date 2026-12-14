@@ -112,6 +112,7 @@
 
     <div class="stack" id="fr-flight" hidden>
       <div class="tiles" id="fr-tiles"></div>
+      <p class="note" id="fr-padnote" hidden>This log has no pad reference from navigation, so the barometer and GPS heights have no pad zero: they are the sensors' own altitudes, not heights above the pad.</p>
       <p class="note" id="fr-navnote" hidden>This log has no navigation records, so height and speed here come from the barometer.</p>
 
       <h2>Height above the pad</h2>
@@ -189,9 +190,9 @@
 
   <!-- Generated codec (proto/gen/htg4_msg.js) and the log reader, served beside this page.
        Nothing is drawn until a log is opened. -->
-  <script src="htg4_msg.js?v=31583813"></script>
-  <script src="flight_log.js?v=31583813"></script>
-  <script src="flight_review.js?v=31583813"></script>
+  <script src="htg4_msg.js?v=2c704363"></script>
+  <script src="flight_log.js?v=2c704363"></script>
+  <script src="flight_review.js?v=2c704363"></script>
   <script>
     FlightReview.watchFile();
     FlightReview.openFromAddress();

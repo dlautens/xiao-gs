@@ -64,6 +64,7 @@
       rxOk: m.rx_ok,
       rxErr: m.rx_err, // CRC + LoRa header errors (one count)
       rxRejected: m.rx_rejected,
+      rxOther: m.rx_other,
     };
   }
 
@@ -401,7 +402,7 @@
     retrieval: { word: "RETRIEVAL", sub: "landed, waiting to be found", tone: "landed", text: "retrieval" },
   };
   // The page's words for the retrieval step and the continuity classes (the packet's packed parts, by enum name).
-  const RETRIEVAL_STEP = { none: "none", latched: "latched", find_received: "find received", ble_on: "Bluetooth on", unlock_pending: "unlock pending" };
+  const RETRIEVAL_STEP = { none: "none", latched: "latched", find_received: "find received", ble_on: "Bluetooth on" };
   // Display wording for the event codes (the generated event_code enum). A code this page does not know
   // is shown by its number; none shows no row.
   const EVENT = { launch: "Launch", apogee: "Apogee", landing: "Landing", burnout: "Burnout" };
@@ -440,14 +441,13 @@
     sim_rule: { text: "refused, sim rule", next: "Sim changes only at pad safe." },
     busy: { text: "refused, rocket busy", next: "Tap again shortly." },
     not_applied: { text: "not applied", next: "Tap again." },
-    moving: { text: "refused, the rocket is moving", next: "Hold the rocket still for 10 s, then tap again." },
     wrong_path: { text: "refused, not valid on this path", next: "Unlock over Bluetooth or USB, not LoRa." },
     no_beeper: { text: "refused, no beeper on this rocket", next: "Use Turn on rocket Bluetooth instead." },
     no_sim: { text: "refused, sim isn't in this build", next: "Sim isn't built into the Tracker yet." },
     unknown_option: { text: "refused, this Tracker doesn't know that option", next: "Update the Tracker to the ground station's version, then tap again." },
   };
-  // No log open: a log opens only at a power-up, and only with room and fewer than 8 logs on flash (storage.md, The
-  // log), so a full Tracker (a brownout loop on the pad fills the 8) needs a delete, and then a power-cycle into Safe.
+  // No log open: a log opens only at a power-up, and only with room for it (storage.md, The log), so a full Tracker
+  // needs a delete, and then a power-cycle into Safe.
   // Said on the hard stop, so it isn't a surprise at the pad.
   const NO_LOG_WHY = "A log opens only at a power-up, with room for it: if the Tracker is full, delete its oldest log " +
     "from the Tracker screen; then power the Tracker off and on in Safe, then Arm.";
@@ -1301,7 +1301,7 @@
     const ln = this.linkState(nowMs);
     const gs = this.gsRow(nowMs);
     if (!e) return row("Last packet", "none yet") + gs;
-    return row("Last packet", ln.age === null ? "none yet" : (this.fresh ? "NEW" : "repeat") + ", age " + ln.age.toFixed(1) + " s" + (ln.stale ? " STALE" : ""),
+    return (e.rxOther ? row("Link", "Tracker heard on another protocol: reflash", "stop") : "") + row("Last packet", ln.age === null ? "none yet" : (this.fresh ? "NEW" : "repeat") + ", age " + ln.age.toFixed(1) + " s" + (ln.stale ? " STALE" : ""),
       ln.age !== null && !ln.stale ? "ok" : "stop") +
       row("RSSI", e.rssiDbm + " dBm") + row("SNR", e.snrDb.toFixed(2) + " dB", ln.weak ? "warn" : "") +
       row("Received", String(e.rxOk)) + row("RX errors (CRC or header)", String(e.rxErr), e.rxErr ? "warn" : "") +

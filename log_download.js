@@ -18,8 +18,6 @@
   const VERDICT = "8aa1c008-c0de-4b1e-9a11-58414f2d4753"; // storage's verdict on a mark copied or delete (trk_ble_verdict.yaml, #1077)
   const JUDGED_POLL_MS = 200;
   const JUDGED_POLLS = 10;
-  const UNLOCK_POLL_MS = 200;
-  const UNLOCK_POLLS = 10;
   function viewOf(buf) {
     if (buf instanceof DataView) return buf;
     const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
@@ -59,7 +57,7 @@
   };
   const CHUNK = C.TABLE.frame.find(function (f) { return f.name === "trk_ble_chunk"; });
   const CHUNK_FLAG = bitsOf(CHUNK.head.fields.find(function (f) { return f.name === "flags"; }));
-  // The largest payload: a chunk is never more than 512 bytes, the largest attribute value a phone takes (#1156).
+  // The largest payload: one notify at the boards' ATT MTU of 247 (proto/trk_ble_chunk.yaml).
   const PAYLOAD_MAX = CHUNK.bytes.max;
   const STATUS_FLAG = bitsOf(C.fieldOf("trk_ble_status", "flags"));
   const LOG_FLAG = bitsOf(C.fieldOf("trk_ble_status", "log_flags"));
@@ -98,7 +96,10 @@
       needKib: m.need_kib, // the erased room an Arm needs, whole KiB rounded up, 65535 for that or more
       chunkPayload: m.chunk_payload,
       attMtu: m.att_mtu,
-      logs: logs,
+      logs: logs, // one page of the Tracker's logs, newest first
+      first: m.first, // the newer logs before the page (0: the newest page)
+      older: m.older, // the logs past it, 255 for that or more
+      oldestId: m.oldest_id, // the oldest log, the one a delete takes, listed or not; 0 with none
     };
   }
 
@@ -139,7 +140,7 @@
     const C = codec(M);
     const none = C.enumOf(C.fieldOf("trk_ble_unlock", "result")).none;
     const body = encodeUnlock(C);
-    const pause = waitMs === undefined ? UNLOCK_POLL_MS : waitMs;
+    const pause = waitMs === undefined ? JUDGED_POLL_MS : waitMs;
     const write = ch.writeValueWithResponse ? ch.writeValueWithResponse(body) : ch.writeValue(body);
     function read(left) {
       return Promise.resolve(ch.readValue()).then(function (got) {
@@ -148,7 +149,7 @@
         return new Promise(function (done) { setTimeout(done, pause); }).then(function () { return read(left - 1); });
       });
     }
-    return Promise.resolve(write).then(function () { return read(UNLOCK_POLLS); });
+    return Promise.resolve(write).then(function () { return read(JUDGED_POLLS); });
   }
 
   // The verdict characteristic's value (proto/trk_ble_verdict.yaml): storage's judgement of one mark copied or delete,
@@ -228,9 +229,13 @@
     return out;
   }
   const KIB_MAX = 65535;
-  // The oldest log on the Tracker, the one a delete takes: the last of the newest-first list, or null.
+  // The oldest log on the Tracker, the one a delete takes: the last of the newest-first list, or null. Off the page shown
+  // it is named by its id alone: it is closed (only the newest log is open), and whether it is copied isn't known here,
+  // so a delete asks nothing until storage says it isn't copied (onVerdict).
   function oldestLog(st) {
-    return st && st.logs.length ? st.logs[st.logs.length - 1] : null;
+    if (!st) return null;
+    if (st.older > 0 && st.oldestId) return { logId: st.oldestId, open: false, copied: true, unlisted: true };
+    return st.logs.length ? st.logs[st.logs.length - 1] : null;
   }
   function oldestText(st, lead) {
     const o = oldestLog(st);
@@ -830,7 +835,8 @@
   };
   Session.prototype.entry = function (logId) {
     const logs = this.status ? this.status.logs : [];
-    return logs.find(function (l) { return l.logId === logId; }) || null;
+    const o = oldestLog(this.status);
+    return logs.find(function (l) { return l.logId === logId; }) || (o && o.logId === logId ? o : null);
   };
   // read: the status read at connect, which comes before the list request, so its log rows are not yet an answer.
   Session.prototype.onStatus = function (st, read) {
@@ -844,7 +850,7 @@
     // A delete storage accepted ends with the log leaving the list; a refusal changes nothing, so no status follows
     // it, and the row shows storage's verdict instead (onVerdict, #1077).
     const gone = this.deleting;
-    if (gone && !st.logs.some(function (l) { return l.logId === gone; })) {
+    if (gone && !st.logs.some(function (l) { return l.logId === gone; }) && st.oldestId !== gone) {
       this.note = "Log " + gone + " deleted by the Tracker";
       this.deleting = 0;
       delete this.copies[gone];
@@ -903,6 +909,10 @@
     if (!r) r = this.copies[logId] = new Receiver(logId, l.sizeBytes);
     this.note = "";
     return this.ask(r);
+  };
+  // Ask for the page of the list that starts from logs past the newest; the status that follows lists it.
+  Session.prototype.listPage = function (from) {
+    return { op: OP.list, logId: 0, offset: from };
   };
   Session.prototype.stop = function () {
     this.asked = 0;
@@ -1114,7 +1124,22 @@
       '<h2>Paired phones</h2><div class="btns"><button type="button" class="refuse" data-bond="forget">Forget other phones</button></div>';
     if (!this.listed) return out + '<p class="note">Asked the Tracker for its logs: no answer yet.</p>' + tail;
     if (st.logs.length === 0) return out + '<p class="note">No log on the Tracker.</p>' + tail;
-    const last = st.logs.length - 1;
+    // The logs come in pages of LIST_MAX, newest first. The page the Tracker listed is open; each other page is a closed
+    // fold that asks for its page, and the oldest page's fold also names the oldest log, with Delete. While a download
+    // runs, the other pages wait, so the log being downloaded stays on the list the Tracker checks a send against.
+    const total = st.first + st.logs.length + st.older;
+    const fold = function (from) {
+      const to = Math.min(from + LIST_MAX, total);
+      const o = oldestLog(st);
+      const oldest = to === total && o && o.unlisted;
+      return '<div class="log page"><div class="row"><span class="k">Logs ' + (from + 1) + "–" + to + "</span>" +
+        '<span class="v">' + esc(from < st.first ? "newer" : "older" + (oldest ? ": the oldest is Log " + o.logId : "")) + "</span></div>" +
+        (oldest && self.verdicts[o.logId] ? '<div class="row"><span class="k">Answer</span><span class="v">' + esc(self.verdicts[o.logId]) + "</span></div>" : "") +
+        '<div class="btns">' + (self.asked ? "" : btn("page", from, "Show logs " + (from + 1) + "–" + to)) +
+        (oldest && self.canDelete(o.logId) ? btn("delete", o.logId, "Delete Log " + o.logId + " (oldest)", "refuse") : "") + "</div></div>";
+    };
+    for (let from = 0; from < st.first; from += LIST_MAX) out += fold(from);
+    const last = st.older > 0 ? -1 : st.logs.length - 1;
     out += st.logs.map(function (l, i) {
       const r = self.copies[l.logId];
       const busy = self.asked === l.logId;
@@ -1126,18 +1151,19 @@
       if (r && r.offset) acts += btn("save", l.logId, "Save file") + btn("view", l.logId, "View flight");
       if (self.canMarkCopied(l.logId)) acts += btn("copied", l.logId, "Mark copied");
       if (self.canDelete(l.logId)) acts += btn("delete", l.logId, "Delete Log " + l.logId + " (oldest)", "refuse");
-      const named = i === 0 ? ", newest" : i === last ? ", oldest" : "";
+      const named = i === 0 && st.first === 0 ? ", newest" : i === last ? ", oldest" : "";
       // One line of what the Tracker says, one of what this phone holds; the format and storage's answer only when
       // they say something.
       const says = [l.open ? "open, still being written" : closeText(l.closeReason), sizeText(l.sizeBytes),
         l.flight ? "flight" : "no launch", l.copied ? "copied" : "not copied"].join(" · ");
-      return '<div class="log' + (i === 0 ? " newest" : "") + '"><div class="row"><span class="k">Log ' + l.logId + named +
+      return '<div class="log' + (i === 0 && st.first === 0 ? " newest" : "") + '"><div class="row"><span class="k">Log ' + l.logId + named +
         '</span><span class="v">' + esc(says) + "</span></div>" +
         '<div class="row"><span class="k">' + esc(self.startText(l, nowMs)) + '</span><span class="v">' + esc(r ? self.copyText(l.logId) : "") + "</span></div>" +
         (foreign ? '<div class="row"><span class="k">Format</span><span class="v v-warn">' + esc(foreign) + "</span></div>" : "") +
         (self.verdicts[l.logId] ? '<div class="row"><span class="k">Answer</span><span class="v">' + esc(self.verdicts[l.logId]) + "</span></div>" : "") +
         '<div class="btns">' + acts + "</div></div>";
     }).join("");
+    for (let from = st.first + st.logs.length; from < total; from += LIST_MAX) out += fold(from);
     return out + tail;
   };
 
@@ -1209,6 +1235,7 @@
       else if (act === "cable") tracker.connectCable(navigator.serial).catch(failed);
       else if (act === "download") run(session.download(id));
       else if (act === "stop") run(session.stop());
+      else if (act === "page") run(session.listPage(id));
       else if (act === "copied") run(session.markCopied(id));
       else if (act === "delete") {
         const question = session.deleteQuestion(id);

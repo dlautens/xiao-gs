@@ -3,7 +3,8 @@
  * decides what each record means for the picture. It reads the bus-topic records the logger
  * records (trk_nav, trk_baro, gps_pvt, reported_state, trk_event, valid_command, time_model) and the
  * log's own marks, header, name and text lines. trk_nav's height is already above the pad (nav owns the pad,
- * tracker/navigation.md), so the picture draws it as it is. */
+ * tracker/navigation.md), so the picture draws it as it is; the barometer and GPS heights take their zero from
+ * nav's saved pad reference (nav_pad). */
 (function (root) {
   "use strict";
 
@@ -85,6 +86,7 @@
 
     // Pass 2: sort each record into the flight's series, in clock-time order, on log time (clock time
     // less the first record's clock time, plus its board time).
+    const padRecs = [];
     const nav = { t: [], alt: [], vs: [], poor: [] }, baro = { t: [], alt: [] };
     const gps = { t: [], lat: [], lon: [], h: [], sv: [], hdop: [] }, noFix = [];
     const states = [], events = [], marks = [], text = [], byNumber = {}, cmdList = [], counts = {};
@@ -93,7 +95,7 @@
       navFrame: null };
     let oldMarks = [], oldStates = [], tFirst = null, tLast = null;
     const L = { nav: bus("trk_nav"), baro: bus("trk_baro"), gps: bus("gps_pvt"), st: bus("reported_state"), ev: bus("trk_event"),
-      cmd: bus("valid_command"), out: bus("trk_command_outcome"), mark: logType("marker"), dec: bus("trk_decision") };
+      cmd: bus("valid_command"), out: bus("trk_command_outcome"), mark: logType("marker"), dec: bus("trk_decision"), pad: bus("nav_pad") };
     const uplinkCmd = M.fieldOf("lora_uplink", "cmd"), cmdResult = M.fieldOf("lora_packet", "cmd_result");
 
     order.forEach(function (i) {
@@ -118,6 +120,7 @@
           nav.poor.push(en(L.nav, "quality", v.quality) !== "good");
           break;
         }
+        case "nav_pad": padRecs.push({ t: t, v: v }); break;
         case "trk_baro": baro.t.push(t); baro.alt.push(v.alt_std_atm_m); break;
         case "gps_pvt": {
           const kind = en(L.gps, "fix_type", v.fix_type);
@@ -190,17 +193,20 @@
     const commands = cmdList.map(function (c) { c.t -= t0; return c; });
     marks.sort(function (a, b) { return a.t - b.t; });
 
-    // Heights become height above the pad. Barometer and GPS use what each read just before launch;
-    // navigation's is already above the pad.
-    const before = function (ts, vs) {
-      const out = [];
-      for (let k = 0; k < ts.length; k++) if (launch ? (ts[k] > -60 && ts[k] < -1) : k < 20) out.push(vs[k]);
-      return out.length ? out : vs.slice(0, 1);
-    };
-    const baroRef = median(before(baro.t, baro.alt)), gpsRef = median(before(gps.t, gps.h));
+    // Heights become height above the pad by nav's saved pad reference: the first nav_pad record at or after
+    // Launch, which the logger writes with the Launch restart record, after nav froze it (tracker/navigation.md, The pad). A fact the record lacks, or a log with no
+    // record, leaves that sensor's heights as the sensor read them, and the page says so.
+    const padBit = function (r, b) { return bit(L.pad, "flags", r.v.flags, b); };
+    const real = padRecs.filter(function (r) { return padBit(r, "real"); });
+    const ref = launch ? real.find(function (r) { return r.t >= t0; }) : real[real.length - 1];
+    const hasBaro = !!ref && padBit(ref, "baro"), hasMsl = !!ref && padBit(ref, "msl");
+    const baroRef = hasBaro ? ref.v.pad_baro_m : 0, gpsRef = hasMsl ? ref.v.pad_msl_m : 0;
+    meta.noPadZero = !hasBaro || !hasMsl;
     for (let k = 0; k < baro.alt.length; k++) baro.alt[k] -= baroRef;
     for (let k = 0; k < gps.h.length; k++) gps.h[k] -= gpsRef;
-    const pad = { lat: median(before(gps.t, gps.lat)), lon: median(before(gps.t, gps.lon)), hMsl: gpsRef };
+    // The pad's position is where the fixes sat before Launch (nav_pad has none).
+    const onPad = function (a) { const o = a.filter(function (x, k) { return gps.t[k] < 0; }); return o.length ? o : a.slice(0, 1); };
+    const pad = { lat: median(onPad(gps.lat)), lon: median(onPad(gps.lon)), hMsl: gpsRef };
 
     if (!nav.t.length && baro.t.length) {            // no navigation records: stand the barometer in for them
       meta.navFromBaro = true;

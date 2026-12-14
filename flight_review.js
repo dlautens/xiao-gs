@@ -344,7 +344,7 @@
     return s;
   };
   const BUILDERS = {
-    "fr-alt": function () { return { x0: ui.win[0], x1: ui.win[1], series: altSeries(), bands: bands, marks: marks, unit: "m above the pad", cursor: ui.cursor, hatch: ui.gps ? f.gpsLost : [] }; },
+    "fr-alt": function () { return { x0: ui.win[0], x1: ui.win[1], series: altSeries(), bands: bands, marks: marks, unit: f.meta.noPadZero ? "m (no pad zero in this log)" : "m above the pad", cursor: ui.cursor, hatch: ui.gps ? f.gpsLost : [] }; },
     "fr-vs": function () { return { x0: ui.win[0], x1: ui.win[1], series: [{ t: f.nav.t, v: f.nav.vs, color: C.nav, width: 2.5 }], bands: bands, marks: shortMarks(), unit: "m/s", cursor: ui.cursor }; },
     "fr-sv": function () {
       const t = f.gps.t.slice(), v = f.gps.sv.slice();
@@ -513,6 +513,7 @@
     $("fr-demo").hidden = !f.meta.demo;
     $("fr-sim").hidden = !f.meta.sim;
     $("fr-navnote").hidden = !f.meta.navFromBaro;
+    $("fr-padnote").hidden = !f.meta.noPadZero;
 
     const dash = function (v, text) { return isFinite(v) ? text : "—"; };
     [["Top speed", dash(d.maxVs, Math.round(d.maxVs) + " m/s")], ["Time to apogee", dash(d.tPeak, fmtDur(Math.max(0, d.tPeak)))],

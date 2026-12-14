@@ -11,7 +11,7 @@ const TABLE = {
    },
    "next_tx_slack_pct": {
     "unit": "%",
-    "value": 10
+    "value": 5
    }
   },
   "usb_frame": {
@@ -52,12 +52,11 @@ const TABLE = {
    }
   },
   "cmd_result": {
-   "doc": "A command's outcome, from an actor's outcome topic or lora's own refusal (wrong_path, replay, busy, not_applied): the packet's cmd_result, and the Tracker's answer to the unlock on Bluetooth and USB (proto/trk_ble_unlock.yaml). none is no outcome yet. no_beeper is a beeper Find refused because no Guide is installed; the page shows 'no beeper on this rocket'. not_applied is 'not applied, tap again'. moving is the unlock stillness check (issue #359). wrong_path is a command not valid on the path it arrived on. unknown_option is a Bluetooth or USB unlock write that isn't the unlock: ble or usb answers it and flight gets nothing; the page shows 'this Tracker doesn't know that option'. no_sim is a sim command on a build with no on-board sim yet (#653): lora answers it itself so the hold ends at once; the page shows 'sim isn't in this build'. worked_not_logged is a Disarm, Unlock or retrieval-profile change that took effect through the reset copies while the log couldn't take its record (the log full); the page shows 'done, not logged' (docs/design/board/tracker/storage.md, Restart).",
+   "doc": "A command's outcome, from an actor's outcome topic or lora's own refusal (wrong_path, replay, busy, not_applied): the packet's cmd_result, and the Tracker's answer to the unlock on Bluetooth and USB (proto/trk_ble_unlock.yaml). none is no outcome yet. no_beeper is a beeper Find refused because no Guide is installed; the page shows 'no beeper on this rocket'. not_applied is 'not applied, tap again'. wrong_path is a command not valid on the path it arrived on. unknown_option is a Bluetooth or USB unlock write that isn't the unlock: ble or usb answers it and flight gets nothing; the page shows 'this Tracker doesn't know that option'. no_sim is a sim command on a build with no on-board sim yet (#653): lora answers it itself so the hold ends at once; the page shows 'sim isn't in this build'. worked_not_logged is a Disarm, Unlock or retrieval-profile change that took effect through the reset copies while the log couldn't take its record (the log full); the page shows 'done, not logged' (docs/design/board/tracker/storage.md, Restart).",
    "type": "u8",
    "values": {
     "bad_signature": 4,
     "busy": 12,
-    "moving": 14,
     "no_beeper": 16,
     "no_sim": 18,
     "nogo": 5,
@@ -578,14 +577,13 @@ const TABLE = {
    }
   },
   "retrieval_step": {
-   "doc": "How far retrieval has got (docs/design/board/tracker/flight.md): latched after landing, a Find received, Bluetooth on, an unlock pending. The one list for reported_state, the restart record and the packet's flags.",
+   "doc": "How far retrieval has got (docs/design/board/tracker/flight.md): latched after landing, a Find received, Bluetooth on. The one list for reported_state, the restart record and the packet's flags.",
    "type": "u8",
    "values": {
     "ble_on": 3,
     "find_received": 2,
     "latched": 1,
-    "none": 0,
-    "unlock_pending": 4
+    "none": 0
    }
   },
   "state": {
@@ -637,12 +635,12 @@ const TABLE = {
    }
   }
  },
- "fingerprint": 3008096360,
+ "fingerprint": 1588404599,
  "frame": [
   {
    "bytes": {
     "length": {
-     "add": -12,
+     "add": -14,
      "field": "len"
     },
     "max": 64,
@@ -722,9 +720,16 @@ const TABLE = {
       "offset": 10,
       "type": "u16",
       "unit": "1"
+     },
+     {
+      "count": 1,
+      "name": "rx_other",
+      "offset": 12,
+      "type": "u16",
+      "unit": "1"
      }
     ],
-    "size": 12
+    "size": 14
    }
   },
   {
@@ -733,7 +738,7 @@ const TABLE = {
      "add": 0,
      "field": "length"
     },
-    "max": 496,
+    "max": 228,
     "name": "payload"
    },
    "head": {
@@ -1741,7 +1746,6 @@ const TABLE = {
      "count": 1,
      "enum": {
       "full_rate": 0,
-      "reduced_rate": 1,
       "sleep_cold": 3,
       "sleep_warm": 2
      },
@@ -2373,12 +2377,19 @@ const TABLE = {
      "offset": 8,
      "type": "u32",
      "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "rx_other",
+     "offset": 12,
+     "type": "u32",
+     "unit": "1"
     }
    ],
    "id": 1538,
    "kind": "bus",
    "name": "gs_rx_counts",
-   "size": 12
+   "size": 16
   },
   {
    "fields": [
@@ -5193,7 +5204,7 @@ const TABLE = {
    {
     "fields": [
      {
-      "const": 3008096360,
+      "const": 1588404599,
       "count": 1,
       "fingerprint": true,
       "name": "fingerprint",
@@ -5789,7 +5800,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 59496,
+     "const": 8567,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6089,7 +6100,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 59496,
+     "const": 8567,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6187,7 +6198,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 3008096360,
+     "const": 1588404599,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6706,9 +6717,16 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "count": 2,
-     "name": "pad0",
+     "count": 1,
+     "name": "older",
      "offset": 6,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "first",
+     "offset": 7,
      "type": "u8",
      "unit": "1"
     },
@@ -6783,7 +6801,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 3008096360,
+     "const": 1588404599,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6793,7 +6811,7 @@ const TABLE = {
     },
     {
      "count": 1,
-     "name": "pad1",
+     "name": "oldest_id",
      "offset": 164,
      "type": "u32",
      "unit": "1"
@@ -7131,7 +7149,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 3008096360,
+     "const": 1588404599,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -7541,7 +7559,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 3008096360,
+     "const": 1588404599,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
