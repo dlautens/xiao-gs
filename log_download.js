@@ -230,11 +230,11 @@
   }
   const KIB_MAX = 65535;
   // The oldest log on the Tracker, the one a delete takes: the last of the newest-first list, or null. Off the page shown
-  // it is named by its id alone: it is closed (only the newest log is open), and whether it is copied isn't known here,
-  // so a delete asks nothing until storage says it isn't copied (onVerdict).
+  // it is named by its id alone: it is closed (only the newest log is open). Whether it is copied isn't known here, so
+  // a delete asks once, as for a log that isn't copied, and only a yes sends uncopied_ok (channels.md, Making room).
   function oldestLog(st) {
     if (!st) return null;
-    if (st.older > 0 && st.oldestId) return { logId: st.oldestId, open: false, copied: true, unlisted: true };
+    if (st.older > 0 && st.oldestId) return { logId: st.oldestId, open: false, copied: false, unlisted: true };
     return st.logs.length ? st.logs[st.logs.length - 1] : null;
   }
   function oldestText(st, lead) {

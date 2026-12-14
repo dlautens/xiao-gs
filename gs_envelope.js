@@ -1033,6 +1033,7 @@
     const ln = this.linkState(nowMs);
     const e = this.env;
     return this.fold("link", this.isGo() ? "1. Link" : "Link",
+      (e && e.rxOther ? row("Link", "Tracker heard on another protocol: reflash", "stop") : "") +
       row("Last packet", ln.age === null ? "none yet" : ageText(ln.age) + " ago" + (ln.stale ? ", stale" : ""), ln.age !== null && !ln.stale ? "ok" : "stop") +
       row("Signal", e && ln.age !== null ? "SNR " + e.snrDb.toFixed(1) + " dB, " + (ln.weak ? "weak" : "good") : "unknown", e && ln.age !== null ? (ln.weak ? "warn" : "ok") : "") +
       this.gsRow(nowMs));
