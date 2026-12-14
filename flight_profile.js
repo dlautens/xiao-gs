@@ -220,8 +220,8 @@
     this.note = "";
   };
   // The Tracker's read, raw: at connect (null on a build with no profile characteristic).
-  Card.prototype.onBytes = function (bytes) {
-    this.onRead(bytes ? parseProfile(bytes, this.M) : { err: "this Tracker build has no flight profile" });
+  Card.prototype.onBytes = function (bytes, why) {
+    this.onRead(bytes ? parseProfile(bytes, this.M) : { err: why || "this Tracker build has no flight profile" });
   };
   Card.prototype.onRead = function (p) {
     this.read = p;
@@ -506,7 +506,7 @@
       run(what === "std" ? card.sendStandard(b.dataset.key) : what === "resend" ? card.resend() : card.send());
     });
     draw();
-    return { card: card, draw: draw, onBytes: function (bytes) { card.onBytes(bytes); draw(); } };
+    return { card: card, draw: draw, onBytes: function (bytes, why) { card.onBytes(bytes, why); draw(); } };
   }
 
   const FlightProfile = {

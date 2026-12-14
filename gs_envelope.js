@@ -543,7 +543,9 @@
     this.pageStamp = "dev"; // the commit this page was mirrored from, or "dev" (tools/web-stamp.py); the page sets it
     this.last = null; // last type 4 report, the ground station's saved packet with its stamps
     this.restored = false; // pkt is the ground station's packet from before its restart
-    this.tracker = false; // the page's own Bluetooth link to the Tracker is up
+    this.tracker = false; // the page's own link to the Tracker is up (Bluetooth or the cable)
+    this.cable = false; // that link is the USB cable
+    this.trkStatus = null; // the Tracker's status over the cable, used when there is no ground station packet
     this.profile = null; // the flight profile's Pad lines from the Tracker's read (flight_profile.js), null when not read
     this.room = null; // the Arm check's short in words from the Tracker's status, "" with room, null with no Tracker
     this.presets = []; // the retrieval presets by number and name (setPresets), none before a read
@@ -729,6 +731,11 @@
       (why ? '<p class="why' + (this.whyOpen ? " open" : "") + '" data-why="gs">' + esc(why) + "</p>" : "") + "</div>";
   };
   Viewer.prototype.setTracker = function (up) { this.tracker = !!up; };
+  // Over the cable with no ground station packet, the Rocket view uses the Tracker's status (channels.md, With a cable instead).
+  Viewer.prototype.setCable = function (session) {
+    this.cable = !!(session && session.up && session.overCable);
+    this.trkStatus = this.cable && session.status && !session.status.err ? session.status : null;
+  };
   // The Arm check's short in words from the Tracker's status ("short by 1.2 MiB: delete Log 4 (oldest)"), "" with room,
   // or null with no Tracker connected (log_download.js roomShort). The packet carries only the item, so the GO view
   // names what to delete from here (WEB.md, Rocket; storage.md, Room and the Arm check).
@@ -915,7 +922,14 @@
   };
   // Rocket state as best known. armedText is the GO view wording.
   Viewer.prototype.rocketState = function () {
-    if (!this.pkt) return { word: "NO DATA", sub: "no packet yet", tone: "idle", text: "unknown", state: null };
+    if (!this.pkt) {
+      if (this.cable && this.trkStatus) {
+        const name = this.Msg.enumName(this.Msg.fieldOf("trk_ble_status", "state"), this.trkStatus.state);
+        const ph = STATE[name] || { word: "STATE " + this.trkStatus.state, sub: "unknown to this page", tone: "idle", text: "state " + this.trkStatus.state };
+        return { word: ph.word, sub: ph.sub, tone: ph.tone, text: ph.text, state: name };
+      }
+      return { word: "NO DATA", sub: "no packet yet", tone: "idle", text: "unknown", state: null };
+    }
     const name = this.Msg.enumName(this.field("state"), this.pkt.state);
     const ph = STATE[name] || { word: "STATE " + this.pkt.state, sub: "unknown to this page", tone: "idle", text: "state " + this.pkt.state };
     const fl = this.bits("flags");
@@ -1172,6 +1186,11 @@
           fl.ready_to_arm ? "The rocket reports an Arm sent now would work." : "The rocket reports an Arm sent now would be refused.") + "</p>" +
         this.armHtml(p, fl) + this.lastTapHtml();
     }
+    if (!p && this.cable && this.trkStatus) {
+      const from = this.rocketState();
+      if (from.state === "armed") return this.fold("armed", "Rocket", row("State", from.text)) + this.lastTapHtml();
+      if (from.state === "boost" || from.state === "descent" || from.state === "retrieval") return this.flightHtml();
+    }
     if (st.state === "armed") {
       const pos = this.posText();
       const fa = this.faultArmed();
@@ -1220,7 +1239,17 @@
   };
   Viewer.prototype.flightHtml = function () {
     const p = this.pkt;
-    if (!p) return card("Flight", row("Rocket", "no packet yet"));
+    if (!p) {
+      // Cable only, no ground station packet: state from the Tracker, and in Retrieval the unlock (channels.md).
+      if (this.cable && this.trkStatus) {
+        const st = this.rocketState();
+        const bleOn = this.trkStatus.radio !== 0;
+        const retrieval = this.fold("retrieval", "Retrieval", row("Rocket Bluetooth", bleOn ? "ON" : "off"));
+        return this.fold("flight", "Flight", row("State", st.text)) + retrieval +
+          this.findHtml(st, { retrieval_latch: st.state === "retrieval", ble_on: bleOn }) + this.profileHtml(st);
+      }
+      return card("Flight", row("Rocket", "no packet yet"));
+    }
     const st = this.rocketState();
     const fl = this.bits("flags");
     const pos = this.posText();

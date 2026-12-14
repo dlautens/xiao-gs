@@ -472,8 +472,12 @@
     this.chr = chr;
     h.onStatus(parseStatus(await this.track(chr.status.readValue())), true);
     h.onState(true, "", "up");
-    // The flight profile's read, as bytes (flight_profile.js parses it), or null on a build with none.
-    if (h.onProfile) h.onProfile(chr.profile ? bytesOf(await this.track(chr.profile.readValue())) : null);
+    // The flight profile's read, as bytes (flight_profile.js parses it), or null with why it is missing:
+    // over the cable it is not carried yet (#1111); a Bluetooth build with no characteristic has none.
+    if (h.onProfile) {
+      if (chr.profile) h.onProfile(bytesOf(await this.track(chr.profile.readValue())));
+      else h.onProfile(null, this.dev.cable ? "the profile is not carried over the cable" : "this Tracker build has no flight profile");
+    }
     if (h.onTextlog) {
       h.onTextlog(chr.textlog ? parseTextlog(await this.track(chr.textlog.readValue())) : { err: "this Tracker link has no text-log settings" });
     }
@@ -859,7 +863,8 @@
     this.state = ""; // the last link failure in words, or ""
     this.listed = false; // a status after the list request came: only then is the log list the Tracker's answer
     this.waiting = 0; // when the oldest read or write still waiting on the Tracker was asked (Tracker.waitingSince), or 0
-    this.cable = false; // this browser has Web Serial, so Connect by cable is offered
+    this.cable = false; // this browser has Web Serial, so By cable is offered
+    this.overCable = false; // this connection is the USB cable, not Bluetooth
     this.whyOpen = false; // the link line's reason is shown whole (a tap on it), not cut to one line
     this.copies = {}; // log id -> Receiver
     this.saved = {}; // log id -> bytes saved to the phone
@@ -884,6 +889,7 @@
     this.state = text || "";
     if (!up) {
       this.listed = false;
+      this.overCable = false;
       this.asked = 0;
       this.boardSending = false;
       this.requested = null;
@@ -965,7 +971,8 @@
     }
     this.err = "";
     this.status = st;
-    if (!read) this.listed = true;
+    // Over the cable a list write is refused (#1111); a later status is not that list's answer.
+    if (!read && !this.overCable) this.listed = true;
     // A delete storage accepted ends with the log leaving the list; a refusal changes nothing, so no status follows
     // it, and the row shows storage's verdict instead (onVerdict, #1077).
     const gone = this.deleting;
@@ -1218,8 +1225,8 @@
     const whyText = LINK_WHY[s];
     const why = [whyText, s === "up" ? "" : this.state].filter(Boolean).join(" ");
     const btn = function (act, label) { return '<button type="button" data-log="' + act + '" data-id="0">' + label + "</button>"; };
-    const taps = s === "cant" ? "" : btn("connect", "Connect") + btn("disconnect", "Disconnect") +
-      (this.cable && (s === "idle" || s === "not_heard") ? btn("cable", "By cable") : "");
+    const cableTap = this.cable && (s === "idle" || s === "not_heard" || s === "cant") ? btn("cable", "By cable") : "";
+    const taps = s === "cant" ? cableTap : btn("connect", "Connect") + btn("disconnect", "Disconnect") + cableTap;
     return '<div class="lk lk-' + s + '"><div class="lkrow"><span><b>Tracker:</b> ' + esc(word) + "</span>" + taps + "</div>" +
       (why ? '<p class="why' + (this.whyOpen ? " open" : "") + '" data-why="trk">' + esc(why) + "</p>" : "") + "</div>";
   };
@@ -1352,6 +1359,7 @@
     let resume = 0; // the log a drop interrupted, resumed once the list has it again
     const tracker = new Tracker({
       onStatus: function (st, read) {
+        if (tracker.dev && tracker.dev.cable) session.overCable = true;
         run(session.onStatus(st, read));
         if (resume && session.up && session.entry(resume)) {
           const id = resume;
@@ -1359,6 +1367,7 @@
           run(session.download(id));
         }
         room();
+        if (more.onTracker) more.onTracker(session);
         draw();
       },
       onChunk: function (c) {
@@ -1369,7 +1378,9 @@
         if (up) beenUp = true;
         if (!up && hold && beenUp && session.asked) resume = session.asked;
         session.setLink(up, text, link);
+        session.overCable = !!(up && tracker.dev && tracker.dev.cable);
         room();
+        if (more.onTracker) more.onTracker(session);
         if (onLink) onLink(up);
         draw();
         if (!up && hold && beenUp && tracker.dev && !tracker.dev.cable) redial();
@@ -1386,7 +1397,8 @@
     el.addEventListener("input", edited);
     el.addEventListener("change", edited);
     const failed = function (e) {
-      session.setLink(false, failText(e), "idle");
+      // Without Web Bluetooth the line stays "can't", so By cable is still the tap that helps.
+      session.setLink(false, failText(e), typeof navigator === "undefined" || !navigator.bluetooth ? "cant" : "idle");
       draw();
     };
     // After a Bluetooth drop: the same listen and backoff as the ground station (WEB.md, Waits). Quiet while
@@ -1439,7 +1451,16 @@
       const act = b.dataset.log;
       if (act === "connect") { hold = true; tracker.connect(navigator.bluetooth).catch(failed); }
       else if (act === "disconnect") { hold = false; resume = 0; tracker.disconnect(); }
-      else if (act === "cable") { hold = false; resume = 0; tracker.connectCable(navigator.serial).catch(failed); }
+      else if (act === "cable") {
+        hold = false;
+        resume = 0;
+        session.overCable = true;
+        tracker.connectCable(navigator.serial).then(function (err) {
+          // The list write's own answer: refused over the cable today, so the list stays unanswered.
+          if (!err) session.listed = true;
+          draw();
+        }).catch(failed);
+      }
       else if (act === "download") run(session.download(id));
       else if (act === "stop") run(session.stop());
       else if (act === "page") run(session.listPage(id));

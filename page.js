@@ -41,9 +41,10 @@
   // The Tracker: its own Bluetooth link, for the logs, the unlock and the flight profile, and its line at the top.
   let prof = null;
   const trk = LogDownload.bind($("r-tracker"), function (up) { viewer.setTracker(up); if (prof) prof.draw(); draw(); },
-    { onProfile: function (bytes) { if (prof) prof.onBytes(bytes); },
+    { onProfile: function (bytes, why) { if (prof) prof.onBytes(bytes, why); },
       onRoom: function (text) { viewer.setRoom(text); draw(); },
-      onLine: function (html) { region("trkLine", html); } });
+      onLine: function (html) { region("trkLine", html); },
+      onTracker: function (session) { viewer.setCable(session); draw(); } });
   // The flight-profile card; its summary goes to the GO view (WEB.md, Rocket).
   prof = FlightProfile.bind($("r-profile"), trk, function (lines) { viewer.setProfile(lines); draw(); },
     function (list) { viewer.setPresets(list); draw(); });
