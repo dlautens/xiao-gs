@@ -32,9 +32,10 @@
     else viewer.bleText = text;
     draw();
   }
+  let gsHold = false; // auto-reconnect after a drop, until Disconnect
   const gs = new GsEnvelope.GsLink(HTG4Msg, { svc: SVC, down: DOWN, up: UP }, {
     onEnvelope: function (env) { viewer.onEnvelope(env, now()); draw(); },
-    onState: function (text, ble) { setSt(text, ble); if (ble === "disconnected") redial(gs.dev); },
+    onState: function (text, ble) { setSt(text, ble); if (ble === "disconnected" && gsHold) redial(gs.dev); },
     now: function () { return Date.now(); },
   });
   // The Tracker: its own Bluetooth link, for the logs, the unlock and the flight profile, and its line at the top.
@@ -81,6 +82,11 @@
       connect();
       return;
     }
+    if (ev.target.closest("button[data-link=gs-off]")) {
+      gsHold = false;
+      gs.disconnect();
+      return;
+    }
     if (ev.target.closest("button[data-gsbond]")) {
       if (!window.confirm(GsEnvelope.forgetOthersText())) return;
       gs.forgetOthers().then(function (err) { viewer.forgotOthers(err); draw(); });
@@ -122,6 +128,7 @@
   // pairing asks for it (WEB.md, Connecting). The HIL run's test mode picks the granted device by name instead.
   async function connect() {
     if (!navigator.bluetooth) return setSt("", "cant");
+    gsHold = true;
     try {
       let dev;
       if (hilTestMode()) {
@@ -147,23 +154,29 @@
     if (typeof navigator.bluetooth.getDevices !== "function") return;
     const dev = (await navigator.bluetooth.getDevices()).find(function (d) { return d.name === "XIAO-GS"; });
     if (!dev) return;
+    gsHold = true;
     setSt("", "listening");
     if (await LogDownload.heard(dev)) return gs.open(dev);
     setSt("", "not_heard");
   }
 
   // After a drop mid-session the page connects the same ground station again on its own, while it is open and with no
-  // device list (GS.md, On the phone; WEB.md, Waits): listen for it, connect, and after a miss try again in 2 s,
-  // doubling to 30 s. Connect on its line still opens the list meanwhile.
+  // device list, unless Disconnect ended the link (WEB.md, Connecting and Waits): listen for it, connect, and after a
+  // miss try again in 2 s, doubling to 30 s. Connect on its line still opens the list meanwhile.
   let redialing = false;
   async function redial(dev) {
     if (redialing) return;
     redialing = true;
-    for (let waitMs = 2000; !gs.connected(); waitMs = Math.min(2 * waitMs, 30000)) {
+    for (let waitMs = 2000; gsHold && !gs.connected(); waitMs = Math.min(2 * waitMs, 30000)) {
       setSt("", "listening", "link dropped");
       let why = "not heard";
       if (await LogDownload.heard(dev)) {
-        try { await gs.open(dev); break; } catch (e) { why = LogDownload.failText(e); }
+        if (!gsHold) break; // Disconnect ended the listen; do not connect
+        try { await gs.open(dev); } catch (e) { why = LogDownload.failText(e); }
+      }
+      if (!gsHold) {
+        if (gs.connected()) gs.disconnect(); // a connect that finished after Disconnect
+        break;
       }
       if (gs.connected()) break; // he connected it from the device list meanwhile
       setSt("", "idle", "Link dropped, trying again in " + waitMs / 1000 + " s: " + why);

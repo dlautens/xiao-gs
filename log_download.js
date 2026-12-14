@@ -422,7 +422,7 @@
       optionalServices: [SERVICE],
     }));
   };
-  // Disconnect: releases the link on purpose, so the Tracker advertises again. The page never drops it on its own.
+  // Disconnect: releases the link on purpose, so the Tracker advertises again.
   Tracker.prototype.disconnect = function () {
     if (this.connected()) this.dev.gatt.disconnect();
   };
@@ -1210,16 +1210,16 @@
     quiet: "Out of range, or no PIN prompt? Pair it in this device's Bluetooth settings first, with the PIN, then Connect.",
     not_heard: "Out of range or its Bluetooth is off. In Retrieval, Turn on rocket Bluetooth first.",
   };
-  // The Tracker's line at the top of every screen: its state in words, and the one tap that can help.
-  // A short word and the one tap on one row; the reason, when there is one, on one line below it (WEB.md, The links).
+  // The Tracker's line at the top of every screen: its state in words, Connect and Disconnect (#1515).
+  // A short word and Connect and Disconnect on one row; the reason, when there is one, on one line below it (WEB.md, The links).
   Session.prototype.lineHtml = function (nowMs) {
     const s = this.linkState(nowMs);
     const word = s === "quiet" ? "no answer " + Math.round((nowMs - this.waiting) / 1000) + " s" : LINK_WORDS[s];
     const whyText = LINK_WHY[s];
     const why = [whyText, s === "up" ? "" : this.state].filter(Boolean).join(" ");
     const btn = function (act, label) { return '<button type="button" data-log="' + act + '" data-id="0">' + label + "</button>"; };
-    const taps = s === "up" || s === "quiet" ? btn("disconnect", "Disconnect") :
-      s === "idle" || s === "not_heard" ? btn("connect", "Connect") + (this.cable ? btn("cable", "By cable") : "") : "";
+    const taps = s === "cant" ? "" : btn("connect", "Connect") + btn("disconnect", "Disconnect") +
+      (this.cable && (s === "idle" || s === "not_heard") ? btn("cable", "By cable") : "");
     return '<div class="lk lk-' + s + '"><div class="lkrow"><span><b>Tracker:</b> ' + esc(word) + "</span>" + taps + "</div>" +
       (why ? '<p class="why' + (this.whyOpen ? " open" : "") + '" data-why="trk">' + esc(why) + "</p>" : "") + "</div>";
   };
@@ -1346,9 +1346,18 @@
         draw();
       });
     };
+    let hold = false; // auto-reconnect after a Bluetooth drop, until Disconnect
+    let beenUp = false; // a drop of a link that was up; a reload's not heard stays as today
+    let redialing = false;
+    let resume = 0; // the log a drop interrupted, resumed once the list has it again
     const tracker = new Tracker({
       onStatus: function (st, read) {
         run(session.onStatus(st, read));
+        if (resume && session.up && session.entry(resume)) {
+          const id = resume;
+          resume = 0;
+          run(session.download(id));
+        }
         room();
         draw();
       },
@@ -1356,7 +1365,15 @@
         run(session.onChunk(c));
         draw();
       },
-      onState: function (up, text, link) { session.setLink(up, text, link); room(); if (onLink) onLink(up); draw(); },
+      onState: function (up, text, link) {
+        if (up) beenUp = true;
+        if (!up && hold && beenUp && session.asked) resume = session.asked;
+        session.setLink(up, text, link);
+        room();
+        if (onLink) onLink(up);
+        draw();
+        if (!up && hold && beenUp && tracker.dev && !tracker.dev.cable) redial();
+      },
       onVerdict: function (v) { session.onVerdict(v); draw(); },
       onTextlog: function (p) { session.onTextlog(p); draw(); },
       onProfile: more.onProfile,
@@ -1372,6 +1389,31 @@
       session.setLink(false, failText(e), "idle");
       draw();
     };
+    // After a Bluetooth drop: the same listen and backoff as the ground station (WEB.md, Waits). Quiet while
+    // the Tracker Bluetooth is off; it does not wait for the ground station packet.
+    async function redial() {
+      const dev = tracker.dev;
+      if (redialing || !hold || !dev || dev.cable) return;
+      redialing = true;
+      for (let waitMs = 2000; hold && !tracker.connected(); waitMs = Math.min(2 * waitMs, 30000)) {
+        session.setLink(false, "link dropped", "listening");
+        draw();
+        let why = "not heard";
+        if (await heard(dev)) {
+          if (!hold) break; // Disconnect ended the listen; do not connect
+          try { await tracker.open(dev); } catch (e) { why = String(e.message || e); }
+        }
+        if (!hold) {
+          if (tracker.connected()) tracker.disconnect(); // a connect that finished after Disconnect
+          break;
+        }
+        if (tracker.connected()) break;
+        session.setLink(false, "Link dropped, trying again in " + waitMs / 1000 + " s: " + why, "idle");
+        draw();
+        await new Promise(function (ok) { setTimeout(ok, waitMs); });
+      }
+      redialing = false;
+    }
     document.addEventListener("click", function (ev) {
       const set = ev.target.closest("button[data-tl]");
       if (set) {
@@ -1395,9 +1437,9 @@
       if (!b) return;
       const id = Number(b.dataset.id);
       const act = b.dataset.log;
-      if (act === "connect") tracker.connect(navigator.bluetooth).catch(failed);
-      else if (act === "disconnect") tracker.disconnect();
-      else if (act === "cable") tracker.connectCable(navigator.serial).catch(failed);
+      if (act === "connect") { hold = true; tracker.connect(navigator.bluetooth).catch(failed); }
+      else if (act === "disconnect") { hold = false; resume = 0; tracker.disconnect(); }
+      else if (act === "cable") { hold = false; resume = 0; tracker.connectCable(navigator.serial).catch(failed); }
       else if (act === "download") run(session.download(id));
       else if (act === "stop") run(session.stop());
       else if (act === "page") run(session.listPage(id));
@@ -1422,7 +1464,9 @@
     if (typeof setInterval === "function") setInterval(function () { tracker.check(); }, CHECK_MS);
     // After a reload: the Tracker Chrome already granted this page, with no device list (WEB.md, Connecting).
     const reconnect = function () {
-      if (navigator.bluetooth) tracker.reconnect(navigator.bluetooth).catch(failed);
+      if (!navigator.bluetooth) return;
+      hold = true;
+      tracker.reconnect(navigator.bluetooth).catch(failed);
     };
     return { session: session, tracker: tracker, draw: draw, reconnect: reconnect };
   }

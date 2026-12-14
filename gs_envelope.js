@@ -263,6 +263,10 @@
       this.down(await down.readValue());
     } catch (e) { /* the notify path is enough */ }
   };
+  // Disconnect: releases the link on purpose, so the ground station advertises again.
+  GsLink.prototype.disconnect = function () {
+    if (this.connected()) this.dev.gatt.disconnect();
+  };
   // One up write, after any write before it. Resolves "" when the ground station took it, else the reason.
   GsLink.prototype.write = function (bytes) {
     const ch = this.up;
@@ -711,16 +715,17 @@
     const s = this.gsLink(nowMs);
     return row("Ground station", LINK_WORDS[s] || "not answering", s === "answering" ? "ok" : "stop");
   };
-  // The ground station's line at the top of every screen: its state in words, and Connect when a tap can help.
-  // A short word and the one tap on one row; the reason, when there is one, on one line below it (WEB.md, The links).
+  // The ground station's line at the top of every screen: its state in words, and Connect and Disconnect (#1515).
+  // A short word and Connect and Disconnect on one row; the reason, when there is one, on one line below it (WEB.md, The links).
   Viewer.prototype.gsLineHtml = function (nowMs) {
     const s = this.gsLink(nowMs);
     const word = s === "quiet" ? "no answer " + ageText((nowMs - (this.heard ? this.heardMs : this.bleAtMs)) / 1000) : LINK_WORDS[s];
     const whyText = LINK_WHY[s];
     const why = [whyText, s === "answering" ? "" : this.bleText].filter(Boolean).join(" ");
-    const tap = s === "idle" || s === "not_heard" || s === "quiet";
+    const tap = s === "cant" ? "" :
+      '<button type="button" data-link="gs">Connect</button><button type="button" data-link="gs-off">Disconnect</button>';
     return '<div class="lk lk-' + s + '"><div class="lkrow"><span><b>Ground station:</b> ' + esc(word) + "</span>" +
-      (tap ? '<button type="button" data-link="gs">Connect</button>' : "") + "</div>" +
+      tap + "</div>" +
       (why ? '<p class="why' + (this.whyOpen ? " open" : "") + '" data-why="gs">' + esc(why) + "</p>" : "") + "</div>";
   };
   Viewer.prototype.setTracker = function (up) { this.tracker = !!up; };
