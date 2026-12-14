@@ -481,7 +481,7 @@
     return "<h2>" + esc(title) + (count === undefined ? "" : ' <span class="count">' + count + "</span>") + "</h2>" +
       (body ? '<div class="card">' + body + "</div>" : "");
   }
-  // A part of the Rocket section that folds: its title opens and closes it. Which are open is the page's own state
+  // A part of the Ground station section that folds: its title opens and closes it. Which are open is the page's own state
   // (Viewer.folds, set by a tap), so a redraw keeps each as he left it; FOLDED names the ones that start closed.
   const FOLDED = { radio: true, retrieval: true, health: true, pyro: true };
   Viewer.prototype.fold = function (key, title, body) {
@@ -527,7 +527,7 @@
     this.ble = "idle"; // idle | listening | connecting | connected | disconnected | not_heard | cant (GsLink and the page)
     this.bleText = ""; // the last connect failure in words, shown on the link line
     this.whyOpen = false; // the link line's reason is shown whole (a tap on it), not cut to one line
-    this.folds = {}; // the Rocket section's parts he opened or closed (fold), by key
+    this.folds = {}; // the Ground station section's parts he opened or closed (fold), by key
     this.bleAtMs = 0; // when ble last changed
     this.heardMs = 0; // when the ground station last sent anything
     this.heard = false; // it has sent something on this connection
@@ -1044,7 +1044,7 @@
     return row(this.posLabel(fl), pos ? pos.replace(",", ", ") : "no fix seen yet", pos && fl.fix_stale ? "warn" : "") +
       row("GPS", this.gpsText(), fl.gps_valid ? "ok" : "warn");
   };
-  // The GO view is what the Rocket screen shows before arming.
+  // The GO view is what the Ground station section shows before arming.
   Viewer.prototype.isGo = function () {
     const ph = this.rocketState().state;
     return ph === null || ph === "boot" || ph === "safe";

@@ -227,7 +227,7 @@
     this.read = p;
   };
   // The retrieval presets by number and name: the Tracker's, else the last profile this phone saved on it, else
-  // none. The Rocket screen's preset buttons use them (the ground station link carries no names).
+  // none. The Ground station section's preset buttons use them (the ground station link carries no names).
   Card.prototype.presetList = function () {
     if (this.read && !this.read.err && this.read.record.presets.length) return this.read.record.presets;
     const saved = this.saved();
@@ -423,7 +423,7 @@
       '" step="any" inputmode="decimal" data-fp="minutes" value="' + esc(v.minutes) + '"></label>' +
       '<label>Guide <select data-fp="guide">' + guideOpts + "</select></label>" +
       '<label>Starting retrieval preset <select data-fp="preset">' + presetOpts + "</select></label>" +
-      "<h3>Retrieval presets</h3>" + '<p class="note">Each preset is a wake schedule after landing. In flight, pick one on the Rocket screen.</p>' + presetRows +
+      "<h3>Retrieval presets</h3>" + '<p class="note">Each preset is a wake schedule after landing. In flight, pick one on the Ground station section.</p>' + presetRows +
       (rows.length < PRESETS_MAX && link.safe ? '<div class="btns"><button type="button" data-fp="add-preset">Add a preset</button></div>' : "") +
       // Settings seldom changed, folded so the builder stays short.
       "<details" + (this.more ? " open" : "") + '><summary data-fp="more">More settings</summary>' +
