@@ -1,6 +1,6 @@
 /* The control page's wiring (docs/design/web/WEB.md): the two Bluetooth links, the regions they draw, the taps and
- * the once-a-second tick. index.html holds an element r-<name> for each region (head, banners, gsLine, trkLine,
- * rocket, sim, link, build, tracker, profile). This file writes nothing of its own. */
+ * the once-a-second tick. control.html holds an element r-<name> for each region (head, banners, gsLine, trkLine,
+ * rocket, sim, link, build, tracker, trkPhones, trkLink, profile). This file writes nothing of its own. */
 (function () {
   "use strict";
   /* Same UUIDs as firmware/apps/gs/main/gs_ble.hpp (and xiao-tracker ui_ble.h). */
@@ -138,10 +138,8 @@
         dev = devices.find(function (d) { return d.name === wanted; });
         if (!dev) return setSt("", "idle", "test mode: " + (wanted || "no device name") + " is not granted");
       } else {
-        dev = await navigator.bluetooth.requestDevice({
-          filters: [{ name: "XIAO-GS" }, { services: [SVC] }],
-          optionalServices: [SVC],
-        });
+        await gs.connect(navigator.bluetooth);
+        return;
       }
       await gs.open(dev);
     } catch (e) {
@@ -203,6 +201,8 @@
       draw();
       const s = session || new LogDownload.Session();
       $("r-tracker").innerHTML = s.html(atMs);
+      if ($("r-trkPhones")) $("r-trkPhones").innerHTML = s.phonesHtml();
+      if ($("r-trkLink")) $("r-trkLink").innerHTML = s.linksHtml(atMs);
       $("r-trkLine").innerHTML = s.lineHtml(atMs);
       $("r-profile").innerHTML = profile ? profile.card.html(profile.link) : "";
     },

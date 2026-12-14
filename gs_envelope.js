@@ -225,6 +225,13 @@
   GsLink.prototype.connected = function () {
     return !!this.up && !!this.dev && !!this.dev.gatt && this.dev.gatt.connected;
   };
+  // Connect: always Chrome's device list (WEB.md, Connecting). Same pick as the control page's Connect.
+  GsLink.prototype.connect = async function (bluetooth) {
+    return this.open(await bluetooth.requestDevice({
+      filters: [{ name: "XIAO-GS" }, { services: [this.uuids.svc] }],
+      optionalServices: [this.uuids.svc],
+    }));
+  };
   GsLink.prototype.open = async function (dev) {
     const self = this;
     const h = this.hooks;
@@ -485,18 +492,19 @@
     return "<h2>" + esc(title) + (count === undefined ? "" : ' <span class="count">' + count + "</span>") + "</h2>" +
       (body ? '<div class="card">' + body + "</div>" : "");
   }
-  // A part of the Ground station section that folds: its title opens and closes it. Which are open is the page's own state
-  // (Viewer.folds, set by a tap), so a redraw keeps each as he left it; FOLDED names the ones that start closed.
-  const FOLDED = { radio: true, retrieval: true, health: true, pyro: true };
-  Viewer.prototype.fold = function (key, title, body) {
-    const open = this.folds[key] !== undefined ? this.folds[key] : !FOLDED[key];
-    return '<details class="rf" data-fold="' + key + '"' + (open ? " open" : "") + "><summary><h2>" + esc(title) + "</h2></summary>" +
-      '<div class="card">' + body + "</div></details>";
+  // A part that folds: its title opens and closes it. Every part starts closed. Which are open is the page's own
+  // state (Viewer.folds, set by a tap), so a redraw keeps each as he left it. opt.bare leaves the body as it is
+  // (hard-stop and warning items); otherwise the body sits in a card. opt.count is the number on the title.
+  Viewer.prototype.fold = function (key, title, body, opt) {
+    const open = this.folds[key] === true;
+    const count = opt && opt.count !== undefined ? ' <span class="count">' + opt.count + "</span>" : "";
+    const inner = opt && opt.bare ? body : '<div class="card">' + body + "</div>";
+    return '<details class="rf" data-fold="' + key + '"' + (open ? " open" : "") + "><summary><h2>" + esc(title) + count + "</h2></summary>" +
+      '<div class="in">' + inner + "</div></details>";
   };
   // A tap on a fold's title: open or close it.
   Viewer.prototype.toggleFold = function (key) {
-    const open = this.folds[key] !== undefined ? this.folds[key] : !FOLDED[key];
-    this.folds[key] = !open;
+    this.folds[key] = this.folds[key] !== true;
   };
   function armedNotice(items, title, icon, cls, note) {
     if (!items.length) return "";
@@ -722,8 +730,7 @@
   Viewer.prototype.gsLineHtml = function (nowMs) {
     const s = this.gsLink(nowMs);
     const word = s === "quiet" ? "no answer " + ageText((nowMs - (this.heard ? this.heardMs : this.bleAtMs)) / 1000) : LINK_WORDS[s];
-    const whyText = LINK_WHY[s];
-    const why = [whyText, s === "answering" ? "" : this.bleText].filter(Boolean).join(" ");
+    const why = [LINK_WHY[s], s === "answering" ? "" : this.bleText].filter(Boolean).join(" ");
     const tap = s === "cant" ? "" :
       '<button type="button" data-link="gs">Connect</button><button type="button" data-link="gs-off">Disconnect</button>';
     return '<div class="lk lk-' + s + '"><div class="lkrow"><span><b>Ground station:</b> ' + esc(word) + "</span>" +
@@ -1155,18 +1162,12 @@
       // The one Arm check: how much is short and the oldest log to delete, from the Tracker when it is connected.
       const roomWhy = this.room ? "Tracker: " + this.room : this.room === "" ? "Tracker: room enough now; the rocket's next packet will say" :
         "Connect the Tracker to see how much is short and which log to delete";
-      return old + this.fold("rocket", "2. Rocket",
-        row("State", st.text) +
-        row("Retrieval latch", p ? (fl.retrieval_latch ? "ON" : "off") : "unknown", fl.retrieval_latch ? "warn" : "") +
-        row("Sim mode", p ? (fl.sim ? "ON" : "off") : "unknown", fl.sim ? "warn" : "") + this.padFixRows(p, fl) + this.profileRows()) +
-        card("3. Hard stops", "", count(w.hard)) +
-        (w.hard.map(function (h) {
+      const hard = (w.hard.map(function (h) {
           return '<div class="item stop">' + ICON.stop + '<span class="name">' + esc(h.name) + '</span><span class="tag">blocks arming</span></div>' +
             (h.key === "logger_room_short" ? '<p class="note">' + esc(roomWhy) + "</p>" : "") +
             (h.key === "logger_no_log_open" ? '<p class="note">' + esc(NO_LOG_WHY) + "</p>" : "");
-        }).join("") || none) +
-        card("4. Warnings", "", count(w.warn)) +
-        (w.warn.map(function (x) {
+        }).join("") || none);
+      const warn = (w.warn.map(function (x) {
           if (x.acked) return '<div class="item acked">' + ICON.ok + '<span class="name">' + esc(x.name) + '</span><span class="tag">acked</span></div>';
           return '<div class="item warn">' + ICON.warn + '<span class="name">' + esc(x.name) + "</span>" +
             (x.known ? '<button type="button" class="ack" data-press="ack" data-arg="' + esc(x.key) + '">Ack</button>' : '<span class="tag">not acked</span>') + "</div>";
@@ -1175,7 +1176,13 @@
         w.shown.map(function (x) {
           return '<div class="item shown">' + ICON.info + '<span class="name">' + esc(x.name) + '</span><span class="tag">shown</span></div>';
         }).join("") +
-        (w.more ? '<p class="note">The rocket lists more items than this packet shows.</p>' : "") +
+        (w.more ? '<p class="note">The rocket lists more items than this packet shows.</p>' : "");
+      return old + this.fold("rocket", "2. Rocket",
+        row("State", st.text) +
+        row("Retrieval latch", p ? (fl.retrieval_latch ? "ON" : "off") : "unknown", fl.retrieval_latch ? "warn" : "") +
+        row("Sim mode", p ? (fl.sim ? "ON" : "off") : "unknown", fl.sim ? "warn" : "") + this.padFixRows(p, fl) + this.profileRows()) +
+        this.fold("hard", "3. Hard stops", hard, { bare: true, count: count(w.hard) }) +
+        this.fold("warn", "4. Warnings", warn, { bare: true, count: count(w.warn) }) +
         // The rocket's own answer: flags bit ready_to_arm, set when an Arm sent now would
         // work. The page shows it on the line and on the button and never works it out. The button is
         // not disabled by the page.
@@ -1248,7 +1255,7 @@
         return this.fold("flight", "Flight", row("State", st.text)) + retrieval +
           this.findHtml(st, { retrieval_latch: st.state === "retrieval", ble_on: bleOn }) + this.profileHtml(st);
       }
-      return card("Flight", row("Rocket", "no packet yet"));
+      return this.fold("flight", "Flight", row("Rocket", "no packet yet"));
     }
     const st = this.rocketState();
     const fl = this.bits("flags");
@@ -1335,15 +1342,21 @@
   Viewer.prototype.linkHtml = function (nowMs) {
     const e = this.env;
     const ln = this.linkState(nowMs);
-    const gs = this.gsRow(nowMs);
-    if (!e) return row("Last packet", "none yet") + gs;
+    if (!e) return row("Last packet", "none yet");
     return (e.rxOther ? row("Link", "Tracker heard on another protocol: reflash", "stop") : "") + row("Last packet", ln.age === null ? "none yet" : (this.fresh ? "NEW" : "repeat") + ", age " + ln.age.toFixed(1) + " s" + (ln.stale ? " STALE" : ""),
       ln.age !== null && !ln.stale ? "ok" : "stop") +
       row("RSSI", e.rssiDbm + " dBm") + row("SNR", e.snrDb.toFixed(2) + " dB", ln.weak ? "warn" : "") +
       row("Received", String(e.rxOk)) + row("RX errors (CRC or header)", String(e.rxErr), e.rxErr ? "warn" : "") +
       row("Rejected (format or version)", String(e.rxRejected), e.rxRejected ? "stop" : "") +
-      row("Loss (sequence gaps)", this.loss.missed + " (" + this.loss.percent().toFixed(1) + " %)", this.loss.missed ? "warn" : "") +
-      gs;
+      row("Loss (sequence gaps)", this.loss.missed + " (" + this.loss.percent().toFixed(1) + " %)", this.loss.missed ? "warn" : "");
+  };
+  // The Links section's ground-station parts: LoRa, this phone's Bluetooth to the ground station, and its paired phones.
+  Viewer.prototype.linksHtml = function (nowMs) {
+    const phones = this.ble === "connected" ? this.bondsHtml().replace(/^<h2>Paired phones<\/h2>/, "") :
+      '<p class="note">Connect the ground station to forget its other phones.</p>';
+    return this.fold("lora", "LoRa", this.linkHtml(nowMs)) +
+      this.fold("gsble", "Ground station Bluetooth", this.gsRow(nowMs)) +
+      this.fold("gsphones", "Paired phones", phones, { bare: true });
   };
   // The ground station's paired phones: forget all but this one, while the ground station is connected.
   Viewer.prototype.forgotOthers = function (err) {
@@ -1373,7 +1386,7 @@
       gsLine: this.gsLineHtml(nowMs),
       rocket: this.rocketHtml(nowMs),
       sim: this.simHtml(),
-      link: '<div class="card">' + this.linkHtml(nowMs) + "</div>" + this.bondsHtml() +
+      link: this.linksHtml(nowMs) +
         (this.err ? '<div class="item stop">' + ICON.stop + '<span class="name">' + esc(this.err) + "</span></div>" : ""),
       build: this.buildHtml(),
     };

@@ -211,6 +211,7 @@
     this.draft = {}; // field -> what the control holds before Send
     this.note = ""; // the Tracker's answer to the last Send
     this.more = false; // the builder's More settings fold is open; kept here so a redraw does not close it
+    this.folds = {}; // the profile's parts he opened; every part starts closed
     this.writeId = (Date.now() >>> 0) || 1; // names each write; the read answers with it
   }
   // The Tracker link dropped: nothing is known about the Tracker's profile until the next read.
@@ -385,17 +386,21 @@
   // show only while both hold (WEB.md, The Tracker); the Tracker judges the write.
   Card.prototype.html = function (link) {
     if (!link || !link.up) return "";
-    let out = "<h2>Flight profile</h2>";
-    const p = this.read;
-    if (!p) return out + '<p class="note">Reading the flight profile.</p>';
-    if (p.err) return out + '<p class="note bad">' + esc(p.err) + "</p>";
+    const part = function (key, title, body) {
+      return '<details class="sub" data-fpfold="' + key + '"' + (self.folds[key] ? " open" : "") +
+        '><summary data-fp="fold">' + esc(title) + '</summary><div class="in">' + body + "</div></details>";
+    };
+    let out = "";
     const self = this;
+    const p = this.read;
+    if (!p) return part("held", "On the Tracker", '<p class="note">Reading the flight profile.</p>');
+    if (p.err) return part("held", "On the Tracker", '<p class="note bad">' + esc(p.err) + "</p>");
     const row = function (k, v) { return '<div class="row"><span class="k">' + esc(k) + '</span><span class="v">' + esc(v) + "</span></div>"; };
     const r = p.record;
-    out += '<div class="card">' +
+    out += part("held", "On the Tracker", '<div class="card">' +
       row("On the Tracker", p.defaultInUse ? "the default, none saved" : r.name || "saved, no name") +
       row("Expected flight", minutesText(r.seconds)) + row("Boost time", r.boostS + " s") + row("Guide", GUIDE[r.guide] || r.guide) +
-      row("Retrieval preset", presetText(this.presetList(), r.preset)) + row("Raw accelerometer log", RAW[r.rawAccel ? "on" : "off"]) + "</div>";
+      row("Retrieval preset", presetText(this.presetList(), r.preset)) + row("Raw accelerometer log", RAW[r.rawAccel ? "on" : "off"]) + "</div>");
     const v = this.shown();
     const opts = function (list, now) {
       return list.map(function (x) {
@@ -417,7 +422,7 @@
         num(i, "cap", "Longest wait, minutes", x.cap) +
         (rows.length > 1 && link.safe ? '<div class="btns"><button type="button" data-fp="del-preset" data-key="' + i + '">Remove preset ' + (i + 1) + "</button></div>" : "") + "</div>";
     }).join("");
-    out += "<h2>Build a profile</h2>" + '<div class="card fp">' +
+    let build = '<div class="card fp">' +
       '<label>Name or note <input type="text" maxlength="' + NAME_BYTES + '" data-fp="name" value="' + esc(v.name) + '"></label>' +
       '<label>Expected flight, minutes <input type="number" min="0" max="' + Math.floor(EXPECTED_MAX_S / 60) +
       '" step="any" inputmode="decimal" data-fp="minutes" value="' + esc(v.minutes) + '"></label>' +
@@ -430,16 +435,17 @@
       '<label>Boost time, seconds <input type="number" min="' + BOOST_MIN_S + '" step="1" inputmode="numeric" data-fp="boost" value="' + esc(v.boost) + '"></label>' +
       '<label>Raw accelerometer log <select data-fp="raw">' + opts([["off", RAW.off], ["on", RAW.on]], v.raw) + "</select></label></details>" +
       (link.safe ? '<div class="btns"><button type="button" data-fp="send">Send to Tracker</button></div>' : "") + "</div>";
+    out += part("build", "Build a profile", build);
     const saved = this.saved();
     if (p.defaultInUse && saved && link.safe) {
-      out += "<h2>Saved on this phone</h2>" + '<div class="card">' + row("Last saved", (saved.name || "no name") + ", " + saved.presets.length + " presets") +
+      out += part("saved", "Saved on this phone", '<div class="card">' + row("Last saved", (saved.name || "no name") + ", " + saved.presets.length + " presets") +
         '<p class="note">The Tracker holds the default, as after a new image. Send the profile this phone last saved on it.</p>' +
-        '<div class="btns"><button type="button" data-fp="resend">Send saved profile again</button></div></div>';
+        '<div class="btns"><button type="button" data-fp="resend">Send saved profile again</button></div></div>');
     }
-    out += "<h2>Standard profiles</h2>" + '<div class="card">' + STANDARD.map(function (s) {
+    out += part("standard", "Standard profiles", '<div class="card">' + STANDARD.map(function (s) {
       return '<div class="fpstd">' + row(s.label, minutesText(s.seconds) + ", Boost " + s.boostS + " s, " + GUIDE[s.guide] + ", " + presetText(self.presetList(), s.preset)) +
         (link.safe ? '<div class="btns"><button type="button" data-fp="std" data-key="' + esc(s.key) + '">Send ' + esc(s.label) + "</button></div>" : "") + "</div>";
-    }).join("") + "</div>";
+    }).join("") + "</div>");
     if (!link.safe) out += '<p class="note">Send is offered only while the Tracker reports Safe.</p>';
     return out + (this.note ? '<p class="note">' + esc(this.note) + "</p>" : "");
   };
@@ -495,6 +501,13 @@
       if (ev.target.closest("summary[data-fp=more]")) {
         ev.preventDefault(); // the card holds the fold's state, so a redraw keeps it
         card.more = !card.more;
+        return draw();
+      }
+      const fold = ev.target.closest("summary[data-fp=fold]");
+      if (fold) {
+        ev.preventDefault();
+        const key = fold.parentElement.dataset.fpfold;
+        card.folds[key] = !card.folds[key];
         return draw();
       }
       const b = ev.target.closest("button[data-fp]");

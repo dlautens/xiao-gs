@@ -865,6 +865,7 @@
     this.waiting = 0; // when the oldest read or write still waiting on the Tracker was asked (Tracker.waitingSince), or 0
     this.cable = false; // this browser has Web Serial, so By cable is offered
     this.overCable = false; // this connection is the USB cable, not Bluetooth
+    this.folds = {}; // parts he opened: a log, a page of logs, paired phones, a Tracker link
     this.whyOpen = false; // the link line's reason is shown whole (a tap on it), not cut to one line
     this.copies = {}; // log id -> Receiver
     this.saved = {}; // log id -> bytes saved to the phone
@@ -1031,6 +1032,11 @@
   Session.prototype.download = function (logId) {
     const l = this.entry(logId);
     if (!l || l.format !== "this") return null;
+    // Another phone's send is already running: this page does not start a second one (#1514).
+    if (this.status && (this.status.flags & STATUS_SENDING) && !this.asked) {
+      this.say("another download is running");
+      return null;
+    }
     let r = this.copies[logId];
     if (!r) r = this.copies[logId] = new Receiver(logId, l.sizeBytes);
     this.note = "";
@@ -1222,13 +1228,39 @@
   Session.prototype.lineHtml = function (nowMs) {
     const s = this.linkState(nowMs);
     const word = s === "quiet" ? "no answer " + Math.round((nowMs - this.waiting) / 1000) + " s" : LINK_WORDS[s];
-    const whyText = LINK_WHY[s];
-    const why = [whyText, s === "up" ? "" : this.state].filter(Boolean).join(" ");
+    const why = [LINK_WHY[s], s === "up" ? "" : this.state].filter(Boolean).join(" ");
     const btn = function (act, label) { return '<button type="button" data-log="' + act + '" data-id="0">' + label + "</button>"; };
     const cableTap = this.cable && (s === "idle" || s === "not_heard" || s === "cant") ? btn("cable", "By cable") : "";
     const taps = s === "cant" ? cableTap : btn("connect", "Connect") + btn("disconnect", "Disconnect") + cableTap;
     return '<div class="lk lk-' + s + '"><div class="lkrow"><span><b>Tracker:</b> ' + esc(word) + "</span>" + taps + "</div>" +
       (why ? '<p class="why' + (this.whyOpen ? " open" : "") + '" data-why="trk">' + esc(why) + "</p>" : "") + "</div>";
+  };
+  // A part that folds. The closed summary is one line. Open state lives on the session, so a redraw keeps it.
+  Session.prototype.part = function (key, title, body) {
+    return '<details class="sub" data-logfold="' + esc(key) + '"' + (this.folds[key] ? " open" : "") +
+      "><summary>" + title + '</summary><div class="in">' + body + "</div></details>";
+  };
+  // The Tracker's paired phones, its own fold under the Tracker section.
+  Session.prototype.phonesHtml = function () {
+    const n = this.note && this.note.indexOf("Other phones forgotten on the Tracker") === 0 ? this.note : "";
+    const body = this.up
+      ? '<div class="btns"><button type="button" class="refuse" data-bond="forget">Forget other phones</button></div>' +
+        (n ? '<p class="note">' + esc(n) + "</p>" : "") +
+        (this.err && this.err.indexOf("Forget other phones") === 0 ? '<p class="note bad">' + esc(this.err) + "</p>" : "")
+      : '<p class="note">Connect the Tracker to forget its other phones.</p>';
+    return this.part("phones", "Paired phones", body);
+  };
+  // The Tracker's links, each its own fold under Links.
+  Session.prototype.linksHtml = function (nowMs) {
+    const s = this.linkState(nowMs);
+    const word = s === "quiet" ? "no answer " + Math.round((nowMs - this.waiting) / 1000) + " s" : LINK_WORDS[s];
+    const ble = this.overCable ? "not the link in use" : word;
+    let out = this.part("trkble", "Tracker Bluetooth", '<div class="card"><div class="row"><span class="k">Tracker</span><span class="v">' + esc(ble) + "</span></div></div>");
+    if (this.cable) {
+      const cable = this.overCable ? word : "not connected";
+      out += this.part("cable", "Tracker cable", '<div class="card"><div class="row"><span class="k">Cable</span><span class="v">' + esc(cable) + "</span></div></div>");
+    }
+    return out;
   };
   // The text-log card: each path as the Tracker holds it, and one Set per path. The text logger judges;
   // the page shows its answer (channels.md, Text log settings).
@@ -1259,8 +1291,8 @@
     out += "</div>";
     return out + (this.textNote ? '<p class="note">' + esc(this.textNote) + "</p>" : "");
   };
-  // The Tracker's logs as HTML. Buttons carry data-log (the action) and data-id (the log); the bond button carries
-  // data-bond. A list the Tracker has not answered shows as unanswered, never as empty.
+  // The Tracker's logs as HTML. Buttons carry data-log (the action) and data-id (the log). The bond button is on
+  // the paired-phones fold (phonesHtml). A list the Tracker has not answered shows as unanswered, never as empty.
   Session.prototype.html = function (nowMs) {
     const self = this;
     const btn = function (act, id, label, cls) {
@@ -1277,23 +1309,23 @@
     }).join("") + "</div>";
     out += statusReasons(st.flags).map(function (t) { return '<p class="note bad">' + esc(t) + "</p>"; }).join("");
     const tail = (this.note ? '<p class="note">' + esc(this.note) + "</p>" : "") + (this.err ? '<p class="note bad">' + esc(this.err) + "</p>" : "") +
-      this.textlogHtml() +
-      '<h2>Paired phones</h2><div class="btns"><button type="button" class="refuse" data-bond="forget">Forget other phones</button></div>';
+      this.textlogHtml();
     if (!this.listed) return out + '<p class="note">Asked the Tracker for its logs: no answer yet.</p>' + tail;
     if (st.logs.length === 0) return out + '<p class="note">No log on the Tracker.</p>' + tail;
-    // The logs come in pages of LIST_MAX, newest first. The page the Tracker listed is open; each other page is a closed
-    // fold that asks for its page, and the oldest page's fold also names the oldest log, with Delete. While a download
-    // runs, the other pages wait, so the log being downloaded stays on the list the Tracker checks a send against.
+    // The logs come in pages of LIST_MAX, newest first. Each page and each log starts folded; a log's closed line is
+    // its number and what the Tracker says. A page fold asks for its page, and the oldest page's fold also names the
+    // oldest log, with Delete. While a download runs, the other pages wait, so the log being downloaded stays on the
+    // list the Tracker checks a send against.
     const total = st.first + st.logs.length + st.older;
     const fold = function (from) {
       const to = Math.min(from + LIST_MAX, total);
       const o = oldestLog(st);
       const oldest = to === total && o && o.unlisted;
-      return '<div class="log page"><div class="row"><span class="k">Logs ' + (from + 1) + "–" + to + "</span>" +
-        '<span class="v">' + esc(from < st.first ? "newer" : "older" + (oldest ? ": the oldest is Log " + o.logId : "")) + "</span></div>" +
+      const line = "Logs " + (from + 1) + "–" + to + " · " + (from < st.first ? "newer" : "older" + (oldest ? ": the oldest is Log " + o.logId : ""));
+      return self.part("page-" + from, esc(line),
         (oldest && self.verdicts[o.logId] ? '<div class="row"><span class="k">Answer</span><span class="v">' + esc(self.verdicts[o.logId]) + "</span></div>" : "") +
         '<div class="btns">' + (self.asked ? "" : btn("page", from, "Show logs " + (from + 1) + "–" + to)) +
-        (oldest && self.canDelete(o.logId) ? btn("delete", o.logId, "Delete Log " + o.logId + " (oldest)", "refuse") : "") + "</div></div>";
+        (oldest && self.canDelete(o.logId) ? btn("delete", o.logId, "Delete Log " + o.logId + " (oldest)", "refuse") : "") + "</div>");
     };
     for (let from = 0; from < st.first; from += LIST_MAX) out += fold(from);
     const last = st.older > 0 ? -1 : st.logs.length - 1;
@@ -1313,12 +1345,12 @@
       // they say something.
       const says = [l.open ? "open, still being written" : closeText(l.closeReason), sizeText(l.sizeBytes),
         l.flight ? "flight" : "no launch", l.copied ? "copied" : "not copied"].join(" · ");
-      return '<div class="log' + (i === 0 && st.first === 0 ? " newest" : "") + '"><div class="row"><span class="k">Log ' + l.logId + named +
-        '</span><span class="v">' + esc(says) + "</span></div>" +
+      const line = esc("Log " + l.logId + named + " · " + says);
+      return self.part("log-" + l.logId, line,
         '<div class="row"><span class="k">' + esc(self.startText(l, nowMs)) + '</span><span class="v">' + esc(r ? self.copyText(l.logId) : "") + "</span></div>" +
         (foreign ? '<div class="row"><span class="k">Format</span><span class="v v-warn">' + esc(foreign) + "</span></div>" : "") +
         (self.verdicts[l.logId] ? '<div class="row"><span class="k">Answer</span><span class="v">' + esc(self.verdicts[l.logId]) + "</span></div>" : "") +
-        '<div class="btns">' + acts + "</div></div>";
+        '<div class="btns">' + acts + "</div>");
     }).join("");
     for (let from = st.first + st.logs.length; from < total; from += LIST_MAX) out += fold(from);
     return out + tail;
@@ -1335,12 +1367,25 @@
     session.cable = typeof navigator !== "undefined" && !!navigator.serial;
     if (typeof navigator === "undefined" || !navigator.bluetooth) session.setLink(false, "", "cant");
     let shown = "";
+    let phones = "";
+    let links = "";
     let line = "";
+    const phonesEl = typeof document !== "undefined" ? document.getElementById("r-trkPhones") : null;
+    const linksEl = typeof document !== "undefined" ? document.getElementById("r-trkLink") : null;
     const draw = function () {
       session.waiting = tracker.waitingSince();
-      const h = session.html(Date.now());
+      const now = Date.now();
+      const h = session.html(now);
       if (h !== shown) PagePatch.patch(el, shown = h); // in place: a field keeps its focus and text (#1198)
-      const l = session.lineHtml(Date.now());
+      if (phonesEl) {
+        const p = session.phonesHtml();
+        if (p !== phones) PagePatch.patch(phonesEl, phones = p);
+      }
+      if (linksEl) {
+        const k = session.linksHtml(now);
+        if (k !== links) PagePatch.patch(linksEl, links = k);
+      }
+      const l = session.lineHtml(now);
       if (l !== line && more.onLine) more.onLine(line = l);
     };
     const room = function () {
@@ -1427,6 +1472,13 @@
       redialing = false;
     }
     document.addEventListener("click", function (ev) {
+      const sum = ev.target.closest && ev.target.closest("details[data-logfold] > summary");
+      if (sum) {
+        ev.preventDefault(); // the session holds which parts are open, so a redraw keeps them
+        const key = sum.parentElement.dataset.logfold;
+        session.folds[key] = !session.folds[key];
+        return draw();
+      }
       const set = ev.target.closest("button[data-tl]");
       if (set) {
         const req = session.textlogSet(Number(set.dataset.path));
