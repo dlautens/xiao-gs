@@ -538,7 +538,8 @@
     this.outcome = { key: "", state: null }; // rocket state when an outcome was first shown
     this.ble = "idle"; // idle | listening | connecting | connected | disconnected | not_heard | cant (GsLink and the page)
     this.bleText = ""; // the last connect failure in words, shown on the link line
-    this.whyOpen = false; // the link line's reason is shown whole (a tap on it), not cut to one line
+    this.whyOpen = false; // the link line's longer text is shown whole (a tap on it), not cut to one line
+    this.retrying = false; // auto-reconnect is under way, so the line offers Disconnect
     this.folds = {}; // the Ground station section's parts he opened or closed (fold), by key
     this.bleAtMs = 0; // when ble last changed
     this.heardMs = 0; // when the ground station last sent anything
@@ -714,7 +715,7 @@
     answering: "answering",
     not_heard: "not heard",
   };
-  // Why, when the short word does not say it all: one line under it, the whole of it after a tap (whyOpen).
+  // Why, when the short word does not say it all. It shares the line, cut until a tap shows it whole (whyOpen).
   const LINK_WHY = {
     cant: "This browser has no Web Bluetooth: use Chrome over HTTPS.",
     quiet: "Out of range, or no PIN prompt? Pair it in this device's Bluetooth settings first, with the PIN, then Connect.",
@@ -725,17 +726,21 @@
     const s = this.gsLink(nowMs);
     return row("Ground station", LINK_WORDS[s] || "not answering", s === "answering" ? "ok" : "stop");
   };
-  // The ground station's line at the top of every screen: its state in words, and Connect and Disconnect (#1515).
-  // A short word and Connect and Disconnect on one row; the reason, when there is one, on one line below it (WEB.md, The links).
+  // The ground station's line at the top of every screen: one line, its state in words, and one button (WEB.md, The links).
+  // Connect when the link is idle; Disconnect while it is connected or the page is retrying. Longer text is cut with an
+  // ellipsis; a tap shows it whole without growing the pinned area.
   Viewer.prototype.gsLineHtml = function (nowMs) {
     const s = this.gsLink(nowMs);
     const word = s === "quiet" ? "no answer " + ageText((nowMs - (this.heard ? this.heardMs : this.bleAtMs)) / 1000) : LINK_WORDS[s];
     const why = [LINK_WHY[s], s === "answering" ? "" : this.bleText].filter(Boolean).join(" ");
-    const tap = s === "cant" ? "" :
-      '<button type="button" data-link="gs">Connect</button><button type="button" data-link="gs-off">Disconnect</button>';
-    return '<div class="lk lk-' + s + '"><div class="lkrow"><span><b>Ground station:</b> ' + esc(word) + "</span>" +
-      tap + "</div>" +
-      (why ? '<p class="why' + (this.whyOpen ? " open" : "") + '" data-why="gs">' + esc(why) + "</p>" : "") + "</div>";
+    const shown = word + (why ? ". " + why : "");
+    const held = this.retrying || s === "listening" || s === "connecting" || s === "answering" || s === "quiet";
+    const tap = s === "cant" ? "" : held
+      ? '<button type="button" data-link="gs-off">Disconnect</button>'
+      : '<button type="button" data-link="gs">Connect</button>';
+    return '<div class="lk lk-' + s + (this.whyOpen ? " open" : "") + '"><div class="lkrow"><span class="lktext" data-why="gs"><b>Ground station:</b><span class="lkcut">' +
+      " " + esc(shown) + "</span></span>" + tap + "</div>" +
+      (this.whyOpen ? '<p class="why open" data-why="gs">' + esc(shown) + "</p>" : "") + "</div>";
   };
   Viewer.prototype.setTracker = function (up) { this.tracker = !!up; };
   // Over the cable with no ground station packet, the Rocket view uses the Tracker's status (channels.md, With a cable instead).

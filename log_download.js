@@ -866,7 +866,8 @@
     this.cable = false; // this browser has Web Serial, so By cable is offered
     this.overCable = false; // this connection is the USB cable, not Bluetooth
     this.folds = {}; // parts he opened: a log, a page of logs, paired phones, a Tracker link
-    this.whyOpen = false; // the link line's reason is shown whole (a tap on it), not cut to one line
+    this.whyOpen = false; // the link line's longer text is shown whole (a tap on it), not cut to one line
+    this.retrying = false; // auto-reconnect is under way, so the line offers Disconnect
     this.copies = {}; // log id -> Receiver
     this.saved = {}; // log id -> bytes saved to the phone
     this.asked = 0; // the log a send runs for, until the copy has the last mark, it is stopped or refused, or a send brings nothing
@@ -1217,23 +1218,27 @@
     up: "answering",
     not_heard: "not heard",
   };
-  // Why, when the short word does not say it all: one line under it, the whole of it after a tap (whyOpen).
+  // Why, when the short word does not say it all. It shares the line, cut until a tap shows it whole (whyOpen).
   const LINK_WHY = {
     cant: "This browser has no Web Bluetooth: use Chrome over HTTPS.",
     quiet: "Out of range, or no PIN prompt? Pair it in this device's Bluetooth settings first, with the PIN, then Connect.",
     not_heard: "Out of range or its Bluetooth is off. In Retrieval, Turn on rocket Bluetooth first.",
   };
-  // The Tracker's line at the top of every screen: its state in words, Connect and Disconnect (#1515).
-  // A short word and Connect and Disconnect on one row; the reason, when there is one, on one line below it (WEB.md, The links).
+  // The Tracker's line at the top of every screen: one line, its state in words, and one button (WEB.md, The links).
+  // Connect when the link is idle; Disconnect while it is connected or the page is retrying. By cable is on the Tracker
+  // cable fold. Longer text is cut with an ellipsis; a tap shows it whole without growing the pinned area.
   Session.prototype.lineHtml = function (nowMs) {
     const s = this.linkState(nowMs);
     const word = s === "quiet" ? "no answer " + Math.round((nowMs - this.waiting) / 1000) + " s" : LINK_WORDS[s];
     const why = [LINK_WHY[s], s === "up" ? "" : this.state].filter(Boolean).join(" ");
-    const btn = function (act, label) { return '<button type="button" data-log="' + act + '" data-id="0">' + label + "</button>"; };
-    const cableTap = this.cable && (s === "idle" || s === "not_heard" || s === "cant") ? btn("cable", "By cable") : "";
-    const taps = s === "cant" ? cableTap : btn("connect", "Connect") + btn("disconnect", "Disconnect") + cableTap;
-    return '<div class="lk lk-' + s + '"><div class="lkrow"><span><b>Tracker:</b> ' + esc(word) + "</span>" + taps + "</div>" +
-      (why ? '<p class="why' + (this.whyOpen ? " open" : "") + '" data-why="trk">' + esc(why) + "</p>" : "") + "</div>";
+    const shown = word + (why ? ". " + why : "");
+    const held = this.retrying || s === "listening" || s === "connecting" || s === "up" || s === "quiet";
+    const tap = s === "cant" ? "" : held
+      ? '<button type="button" data-log="disconnect" data-id="0">Disconnect</button>'
+      : '<button type="button" data-log="connect" data-id="0">Connect</button>';
+    return '<div class="lk lk-' + s + (this.whyOpen ? " open" : "") + '"><div class="lkrow"><span class="lktext" data-why="trk"><b>Tracker:</b><span class="lkcut">' +
+      " " + esc(shown) + "</span></span>" + tap + "</div>" +
+      (this.whyOpen ? '<p class="why open" data-why="trk">' + esc(shown) + "</p>" : "") + "</div>";
   };
   // A part that folds. The closed summary is one line. Open state lives on the session, so a redraw keeps it.
   Session.prototype.part = function (key, title, body) {
@@ -1258,7 +1263,9 @@
     let out = this.part("trkble", "Tracker Bluetooth", '<div class="card"><div class="row"><span class="k">Tracker</span><span class="v">' + esc(ble) + "</span></div></div>");
     if (this.cable) {
       const cable = this.overCable ? word : "not connected";
-      out += this.part("cable", "Tracker cable", '<div class="card"><div class="row"><span class="k">Cable</span><span class="v">' + esc(cable) + "</span></div></div>");
+      const byCable = this.overCable ? "" :
+        '<div class="btns"><button type="button" data-log="cable" data-id="0">By cable</button></div>';
+      out += this.part("cable", "Tracker cable", '<div class="card"><div class="row"><span class="k">Cable</span><span class="v">' + esc(cable) + "</span></div></div>" + byCable);
     }
     return out;
   };
@@ -1452,6 +1459,7 @@
       const dev = tracker.dev;
       if (redialing || !hold || !dev || dev.cable) return;
       redialing = true;
+      session.retrying = true;
       for (let waitMs = 2000; hold && !tracker.connected(); waitMs = Math.min(2 * waitMs, 30000)) {
         session.setLink(false, "link dropped", "listening");
         draw();
@@ -1469,7 +1477,9 @@
         draw();
         await new Promise(function (ok) { setTimeout(ok, waitMs); });
       }
+      session.retrying = false;
       redialing = false;
+      draw();
     }
     document.addEventListener("click", function (ev) {
       const sum = ev.target.closest && ev.target.closest("details[data-logfold] > summary");
@@ -1502,7 +1512,7 @@
       const id = Number(b.dataset.id);
       const act = b.dataset.log;
       if (act === "connect") { hold = true; tracker.connect(navigator.bluetooth).catch(failed); }
-      else if (act === "disconnect") { hold = false; resume = 0; tracker.disconnect(); }
+      else if (act === "disconnect") { hold = false; session.retrying = false; resume = 0; tracker.disconnect(); }
       else if (act === "cable") {
         hold = false;
         resume = 0;

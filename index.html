@@ -14,12 +14,17 @@
     ol { padding-left: 1.3em; }
     li { margin: 6px 0; }
     .note { margin: 8px 0 0; font-size: 15px; color: #4a4d55; }
-    .lk { margin: 8px 0 0; padding: 4px 4px 4px 12px; border-radius: 12px; background: #fff;
-      border-left: 8px solid #a8001c; font-size: 16px; }
-    .lkrow { display: flex; align-items: center; gap: 10px; } .lkrow span { flex: 1; }
-    .lk button { font: inherit; font-weight: 800; background: #16181d; color: #fff; border: 0; border-radius: 28px;
-      min-height: 48px; min-width: 48px; padding: 0 16px; }
-    .why { margin: 2px 4px 4px 0; font-size: 15px; color: #4a4d55; }
+    .lk { position: relative; margin: 8px 0 0; padding: 4px 4px 4px 12px; border-radius: 12px; background: #fff;
+      border-left: 8px solid #a8001c; font-size: 16px; height: 36px; overflow: hidden; overflow-wrap: normal; }
+    .lk.open { overflow: visible; }
+    .lkrow { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; height: 28px; }
+    .lktext { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: .35em; cursor: pointer; }
+    .lktext b { flex: none; white-space: nowrap; }
+    .lkcut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .lk button { flex: none; font: inherit; font-weight: 700; background: #16181d; color: #fff; border: 0; border-radius: 14px;
+      min-height: 0; min-width: 0; padding: 1px 10px; font-size: 14px; line-height: 1.2; }
+    .why.open { position: absolute; left: 0; right: 0; top: 100%; z-index: 3; margin: 0; padding: 6px 12px; background: #fff;
+      border-radius: 0 0 12px 12px; font-size: 15px; white-space: normal; cursor: pointer; }
     .lk-answering, .lk-up { border-color: #0b5d1e; }
     .lk-connecting, .lk-listening { border-color: #0b3d91; }
     a.btn { font: inherit; font-weight: 800; background: #16181d; color: #fff; border: 0; border-radius: 28px;
@@ -56,11 +61,11 @@
   <div id="r-tracker"></div>
 
   <a class="btn" href="control.html">Open the interface</a>
-  <script src="htg4_msg.js?v=e4b6d1b1"></script>
-  <script src="patch.js?v=e4b6d1b1"></script>
-  <script src="gs_envelope.js?v=e4b6d1b1"></script>
-  <script src="flight_log.js?v=e4b6d1b1"></script>
-  <script src="log_download.js?v=e4b6d1b1"></script>
-  <script src="setup.js?v=e4b6d1b1"></script>
+  <script src="htg4_msg.js?v=14e2e513"></script>
+  <script src="patch.js?v=14e2e513"></script>
+  <script src="gs_envelope.js?v=14e2e513"></script>
+  <script src="flight_log.js?v=14e2e513"></script>
+  <script src="log_download.js?v=14e2e513"></script>
+  <script src="setup.js?v=14e2e513"></script>
 </body>
 </html>

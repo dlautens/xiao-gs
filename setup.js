@@ -38,6 +38,11 @@
       draw();
       return;
     }
+    if (ev.target.closest("button[data-link=gs-off]")) {
+      gs.disconnect();
+      draw();
+      return;
+    }
     if (!ev.target.closest("button[data-link=gs]")) return;
     connectGs();
   });

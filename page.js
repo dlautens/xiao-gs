@@ -85,7 +85,9 @@
     }
     if (ev.target.closest("button[data-link=gs-off]")) {
       gsHold = false;
+      viewer.retrying = false;
       gs.disconnect();
+      draw();
       return;
     }
     if (ev.target.closest("button[data-gsbond]")) {
@@ -166,6 +168,7 @@
   async function redial(dev) {
     if (redialing) return;
     redialing = true;
+    viewer.retrying = true;
     for (let waitMs = 2000; gsHold && !gs.connected(); waitMs = Math.min(2 * waitMs, 30000)) {
       setSt("", "listening", "link dropped");
       let why = "not heard";
@@ -181,7 +184,9 @@
       setSt("", "idle", "Link dropped, trying again in " + waitMs / 1000 + " s: " + why);
       await new Promise(function (ok) { setTimeout(ok, waitMs); });
     }
+    viewer.retrying = false;
     redialing = false;
+    draw();
   }
 
   if (!navigator.bluetooth) setSt("", "cant");

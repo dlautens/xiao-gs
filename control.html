@@ -6,7 +6,7 @@
   <title>HT-G4 ground station</title>
   <!-- Which ht-g4 commit this page was mirrored from. tools/web-mirror.sh stamps it (tools/web-stamp.py); a local
        copy keeps "dev". -->
-  <meta name="htg4-page" content="e4b6d1b1">
+  <meta name="htg4-page" content="14e2e513">
   <!-- The phone page: a viewer. Used outdoors on an Android phone in Chrome,
        often one-handed, so type is large, tap targets are at least 48 px, and every colour also
        carries a word or an icon. Self-contained: it loads only the scripts beside it. -->
@@ -43,17 +43,18 @@
     .b-fault .ic, .b-notice .ic { width: 30px; height: 30px; }
     .b-fault .reason, .b-notice .reason { font-size: 18px; font-weight: 700; margin: 2px 0 0 40px; }
     main { padding: 0 16px 8px; }
-    /* Each link's line under the band: its state in words and the one tap that helps (WEB.md, The links). */
-    .lk { margin: 6px 16px 0; padding: 4px 4px 4px 12px; border-radius: 12px; background: var(--card);
-      border-left: 8px solid var(--armed); font-size: 16px; }
-    .lkrow { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
-    .lkrow span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    /* The link lines stay the height of their words. Their buttons match that line, so Connect, By cable and
-       Disconnect leave the pinned top the height of the words. */
-    .lk button { min-height: 0; min-width: 0; padding: 1px 10px; font-size: 14px; font-weight: 700; border-radius: 14px; line-height: 1.2; }
-    /* The reason: one line, cut off; a tap shows it whole. */
-    .why { margin: 2px 4px 4px 0; font-size: 15px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
-    .why.open { white-space: normal; }
+    /* Each link's line under the band: one line, its state in words, and one button (WEB.md, The links).
+       The pinned area keeps that height. Longer text is cut; a tap shows it whole under the line. */
+    .lk { position: relative; margin: 6px 16px 0; padding: 4px 4px 4px 12px; border-radius: 12px; background: var(--card);
+      border-left: 8px solid var(--armed); font-size: 16px; height: 36px; overflow: hidden; overflow-wrap: normal; }
+    .lk.open { overflow: visible; }
+    .lkrow { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; height: 28px; }
+    .lktext { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: .35em; cursor: pointer; }
+    .lktext b { flex: none; white-space: nowrap; }
+    .lkcut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .lk button { flex: none; min-height: 0; min-width: 0; padding: 1px 10px; font-size: 14px; font-weight: 700; border-radius: 14px; line-height: 1.2; }
+    .why.open { position: absolute; left: 0; right: 0; top: 100%; z-index: 3; margin: 0; padding: 6px 12px; background: var(--card);
+      border-radius: 0 0 12px 12px; font-size: 15px; white-space: normal; cursor: pointer; }
     .lk-answering, .lk-up { border-color: var(--safe); }
     .lk-connecting, .lk-listening { border-color: var(--flight); }
     h2 { font-size: 14px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); margin: 14px 4px 6px; font-weight: 700; }
@@ -150,13 +151,13 @@
   </main>
   <p class="note" id="r-build"></p>
   <p class="note"><a href="./">Setup</a></p>
-  <script src="htg4_msg.js?v=e4b6d1b1"></script>
-  <script src="patch.js?v=e4b6d1b1"></script>
-  <script src="gs_envelope.js?v=e4b6d1b1"></script>
-  <script src="flight_log.js?v=e4b6d1b1"></script>
-  <script src="log_download.js?v=e4b6d1b1"></script>
-  <script src="flight_profile.js?v=e4b6d1b1"></script>
-  <script src="page.js?v=e4b6d1b1"></script>
+  <script src="htg4_msg.js?v=14e2e513"></script>
+  <script src="patch.js?v=14e2e513"></script>
+  <script src="gs_envelope.js?v=14e2e513"></script>
+  <script src="flight_log.js?v=14e2e513"></script>
+  <script src="log_download.js?v=14e2e513"></script>
+  <script src="flight_profile.js?v=14e2e513"></script>
+  <script src="page.js?v=14e2e513"></script>
   <script>
   // The layout: four sections, one open at a time (details name=sec). Every section starts folded. The open one is
   // the page's own state, kept in the address (#tracker) so a reload keeps it; only a tap on a title changes it.
