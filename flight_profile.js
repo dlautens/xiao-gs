@@ -388,7 +388,7 @@
     if (!link || !link.up) return "";
     const part = function (key, title, body) {
       return '<details class="sub" data-fpfold="' + key + '"' + (self.folds[key] ? " open" : "") +
-        '><summary data-fp="fold">' + esc(title) + '</summary><div class="in">' + body + "</div></details>";
+        '><summary data-fp="fold"><h2>' + esc(title) + '</h2></summary><div class="in">' + body + "</div></details>";
     };
     let out = "";
     const self = this;

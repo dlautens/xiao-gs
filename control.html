@@ -6,7 +6,7 @@
   <title>HT-G4 ground station</title>
   <!-- Which ht-g4 commit this page was mirrored from. tools/web-mirror.sh stamps it (tools/web-stamp.py); a local
        copy keeps "dev". -->
-  <meta name="htg4-page" content="14e2e513">
+  <meta name="htg4-page" content="b1a61a7a">
   <!-- The phone page: a viewer. Used outdoors on an Android phone in Chrome,
        often one-handed, so type is large, tap targets are at least 48 px, and every colour also
        carries a word or an icon. Self-contained: it loads only the scripts beside it. -->
@@ -59,6 +59,7 @@
     .lk-connecting, .lk-listening { border-color: var(--flight); }
     h2 { font-size: 14px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); margin: 14px 4px 6px; font-weight: 700; }
     .count { display: inline-block; min-width: 1.6em; text-align: center; border-radius: 1em; padding: 0 .4em; margin-left: .3em; background: var(--ink); color: #fff; }
+    .count.stop { background: var(--armed); } .count.warn { background: var(--amber); }
     .card { background: var(--card); border-radius: 12px; overflow: hidden; }
     .row { display: flex; justify-content: space-between; gap: 12px; padding: 9px 14px; border-bottom: 1px solid var(--line); align-items: baseline; }
     .row:last-child { border-bottom: 0; }
@@ -116,14 +117,11 @@
     /* Each level in folds a step, behind a rule, so the level shows at a glance. */
     details.fold > .in, details.sub > .in, details.rf > .in { background: var(--ground); margin-left: 8px; padding: 0 0 10px 8px;
       border-left: 3px solid #b9b3a6; }
-    details.sub { background: var(--card); border-radius: 12px; margin-top: 8px; }
-    details.sub > summary { list-style: none; min-height: 48px; display: flex; align-items: center; padding: 0 14px;
-      font-size: 17px; font-weight: 800; cursor: pointer; }
     details.sub > summary::after, details.rf > summary::after { content: "+"; margin-left: auto; font-size: 22px; }
     details.sub[open] > summary::after, details.rf[open] > summary::after { content: "\2212"; }
-    /* The Ground station section's parts (gs_envelope.js fold): the title is the heading, and it opens and closes the part. */
-    details.rf > summary { list-style: none; display: flex; align-items: center; min-height: 48px; padding-right: 10px; cursor: pointer; }
-    details.rf > summary h2 { margin: 0 4px; }
+    /* Level 2, every section: a part that folds looks like the Ground station's numbered rows. The title is the heading, and it opens and closes the part. */
+    details.sub > summary, details.rf > summary { list-style: none; display: flex; align-items: center; min-height: 48px; padding-right: 10px; cursor: pointer; }
+    details.sub > summary h2, details.rf > summary h2 { margin: 0 4px; }
   </style>
 </head>
 <body>
@@ -138,10 +136,10 @@
          Inside, each part folds on its own; the Ground station section's parts are gs_envelope.js's. -->
     <details class="fold" name="sec" id="s-rocket"><summary>Ground station</summary><div class="in"><div id="r-rocket"></div></div></details>
     <details class="fold" name="sec" id="s-tracker"><summary>Tracker</summary><div class="in">
-      <details class="sub"><summary>Logs</summary><div class="in"><div id="r-tracker"></div>
+      <details class="sub"><summary><h2>Logs</h2></summary><div class="in"><div id="r-tracker"></div>
         <div class="btns"><a class="btn" href="flight_review.html">Review a saved flight</a></div></div></details>
       <div id="r-trkPhones"></div>
-      <details class="sub"><summary>Flight profile</summary><div class="in"><div id="r-profile"></div></div></details>
+      <details class="sub"><summary><h2>Flight profile</h2></summary><div class="in"><div id="r-profile"></div></div></details>
     </div></details>
     <details class="fold" name="sec" id="s-links"><summary>Links</summary><div class="in">
       <div id="r-link"></div>
@@ -151,13 +149,13 @@
   </main>
   <p class="note" id="r-build"></p>
   <p class="note"><a href="./">Setup</a></p>
-  <script src="htg4_msg.js?v=14e2e513"></script>
-  <script src="patch.js?v=14e2e513"></script>
-  <script src="gs_envelope.js?v=14e2e513"></script>
-  <script src="flight_log.js?v=14e2e513"></script>
-  <script src="log_download.js?v=14e2e513"></script>
-  <script src="flight_profile.js?v=14e2e513"></script>
-  <script src="page.js?v=14e2e513"></script>
+  <script src="htg4_msg.js?v=b1a61a7a"></script>
+  <script src="patch.js?v=b1a61a7a"></script>
+  <script src="gs_envelope.js?v=b1a61a7a"></script>
+  <script src="flight_log.js?v=b1a61a7a"></script>
+  <script src="log_download.js?v=b1a61a7a"></script>
+  <script src="flight_profile.js?v=b1a61a7a"></script>
+  <script src="page.js?v=b1a61a7a"></script>
   <script>
   // The layout: four sections, one open at a time (details name=sec). Every section starts folded. The open one is
   // the page's own state, kept in the address (#tracker) so a reload keeps it; only a tap on a title changes it.

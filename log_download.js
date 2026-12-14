@@ -1243,7 +1243,7 @@
   // A part that folds. The closed summary is one line. Open state lives on the session, so a redraw keeps it.
   Session.prototype.part = function (key, title, body) {
     return '<details class="sub" data-logfold="' + esc(key) + '"' + (this.folds[key] ? " open" : "") +
-      "><summary>" + title + '</summary><div class="in">' + body + "</div></details>";
+      '><summary><h2>' + title + '</h2></summary><div class="in">' + body + "</div></details>";
   };
   // The Tracker's paired phones, its own fold under the Tracker section.
   Session.prototype.phonesHtml = function () {
@@ -1329,9 +1329,9 @@
       const o = oldestLog(st);
       const oldest = to === total && o && o.unlisted;
       const line = "Logs " + (from + 1) + "–" + to + " · " + (from < st.first ? "newer" : "older" + (oldest ? ": the oldest is Log " + o.logId : ""));
+      const answer = oldest && self.verdicts[o.logId] ? '<div class="card"><div class="row"><span class="k">Answer</span><span class="v">' + esc(self.verdicts[o.logId]) + "</span></div></div>" : "";
       return self.part("page-" + from, esc(line),
-        (oldest && self.verdicts[o.logId] ? '<div class="row"><span class="k">Answer</span><span class="v">' + esc(self.verdicts[o.logId]) + "</span></div>" : "") +
-        '<div class="btns">' + (self.asked ? "" : btn("page", from, "Show logs " + (from + 1) + "–" + to)) +
+        answer + '<div class="btns">' + (self.asked ? "" : btn("page", from, "Show logs " + (from + 1) + "–" + to)) +
         (oldest && self.canDelete(o.logId) ? btn("delete", o.logId, "Delete Log " + o.logId + " (oldest)", "refuse") : "") + "</div>");
     };
     for (let from = 0; from < st.first; from += LIST_MAX) out += fold(from);
@@ -1354,9 +1354,10 @@
         l.flight ? "flight" : "no launch", l.copied ? "copied" : "not copied"].join(" · ");
       const line = esc("Log " + l.logId + named + " · " + says);
       return self.part("log-" + l.logId, line,
-        '<div class="row"><span class="k">' + esc(self.startText(l, nowMs)) + '</span><span class="v">' + esc(r ? self.copyText(l.logId) : "") + "</span></div>" +
+        '<div class="card"><div class="row"><span class="k">' + esc(self.startText(l, nowMs)) + '</span><span class="v">' + esc(r ? self.copyText(l.logId) : "") + "</span></div>" +
         (foreign ? '<div class="row"><span class="k">Format</span><span class="v v-warn">' + esc(foreign) + "</span></div>" : "") +
         (self.verdicts[l.logId] ? '<div class="row"><span class="k">Answer</span><span class="v">' + esc(self.verdicts[l.logId]) + "</span></div>" : "") +
+        "</div>" +
         '<div class="btns">' + acts + "</div>");
     }).join("");
     for (let from = st.first + st.logs.length; from < total; from += LIST_MAX) out += fold(from);

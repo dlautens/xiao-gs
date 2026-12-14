@@ -497,7 +497,8 @@
   // (hard-stop and warning items); otherwise the body sits in a card. opt.count is the number on the title.
   Viewer.prototype.fold = function (key, title, body, opt) {
     const open = this.folds[key] === true;
-    const count = opt && opt.count !== undefined ? ' <span class="count">' + opt.count + "</span>" : "";
+    const tone = opt && opt.count ? " " + opt.tone : "";
+    const count = opt && opt.count !== undefined ? ' <span class="count' + tone + '">' + opt.count + "</span>" : "";
     const inner = opt && opt.bare ? body : '<div class="card">' + body + "</div>";
     return '<details class="rf" data-fold="' + key + '"' + (open ? " open" : "") + "><summary><h2>" + esc(title) + count + "</h2></summary>" +
       '<div class="in">' + inner + "</div></details>";
@@ -1186,8 +1187,8 @@
         row("State", st.text) +
         row("Retrieval latch", p ? (fl.retrieval_latch ? "ON" : "off") : "unknown", fl.retrieval_latch ? "warn" : "") +
         row("Sim mode", p ? (fl.sim ? "ON" : "off") : "unknown", fl.sim ? "warn" : "") + this.padFixRows(p, fl) + this.profileRows()) +
-        this.fold("hard", "3. Hard stops", hard, { bare: true, count: count(w.hard) }) +
-        this.fold("warn", "4. Warnings", warn, { bare: true, count: count(w.warn) }) +
+        this.fold("hard", "3. Hard stops", hard, { bare: true, count: count(w.hard), tone: "stop" }) +
+        this.fold("warn", "4. Warnings", warn, { bare: true, count: count(w.warn), tone: "warn" }) +
         // The rocket's own answer: flags bit ready_to_arm, set when an Arm sent now would
         // work. The page shows it on the line and on the button and never works it out. The button is
         // not disabled by the page.
@@ -1338,9 +1339,9 @@
   };
   // Sim: one button, the opposite of what the last packet says; none before a packet.
   Viewer.prototype.simHtml = function () {
-    if (!this.pkt) return card("Sim", row("Sim mode", "no packet yet"));
+    if (!this.pkt) return '<div class="card">' + row("Sim mode", "no packet yet") + "</div>";
     const fl = this.bits("flags");
-    return card("Sim", row("Sim mode", (fl.sim ? "ON" : "off") + ", pyro locked out: " + chList(this.field("pyro_locked"), this.bits("pyro_locked")), fl.sim ? "warn" : "")) +
+    return '<div class="card">' + row("Sim mode", (fl.sim ? "ON" : "off") + ", pyro locked out: " + chList(this.field("pyro_locked"), this.bits("pyro_locked")), fl.sim ? "warn" : "") + "</div>" +
       '<div class="btns"><button type="button" data-press="' + (fl.sim ? "sim-off" : "sim-on") + '">' + (fl.sim ? "Sim off" : "Sim on") + "</button></div>" +
       '<p class="note">The rocket takes sim on and off only at pad safe.</p>' + this.lastTapHtml();
   };
