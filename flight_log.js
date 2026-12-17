@@ -18,7 +18,7 @@
     return leap;
   }
   const COMMAND_NAMES = { arm: "Arm", disarm: "Disarm", unlock: "Rocket found, unlock", ack_warning: "Ack warning",
-    sim_on: "Sim on", sim_off: "Sim off", sim_boost: "Sim launch", find_ble: "Turn on rocket Bluetooth", find_beeper: "Beep",
+    find_ble: "Turn on rocket Bluetooth", find_beeper: "Beep",
     retrieval_profile: "Retrieval profile", keepalive: "Keepalive" };
 
   function median(a) {
@@ -87,7 +87,7 @@
     // Pass 2: sort each record into the flight's series, in clock-time order, on log time (clock time
     // less the first record's clock time, plus its board time).
     const padRecs = [];
-    const nav = { t: [], alt: [], vs: [], poor: [] }, baro = { t: [], alt: [] };
+    const nav = { t: [], alt: [], vs: [], vs_sd: [], poor: [] }, baro = { t: [], alt: [] };
     const gps = { t: [], lat: [], lon: [], h: [], sv: [], hdop: [] }, noFix = [];
     const states = [], events = [], marks = [], text = [], byNumber = {}, cmdList = [], counts = {};
     let meta = { demo: false, sim: false, name: "", logId: null, board: "", firmware: "", launchUtcMs: null,
@@ -117,6 +117,7 @@
           nav.t.push(t); nav.alt.push(v.height_m);
           meta.navFrame = "pad";
           nav.vs.push(bit(L.nav, "valid", v.valid, "vel_d") ? -v.vel_n_mps[2] : NaN);
+          nav.vs_sd.push(bit(L.nav, "valid", v.valid, "vel_d") ? v.vel_d_sigma_mps : NaN);
           nav.poor.push(en(L.nav, "quality", v.quality) !== "good");
           break;
         }
@@ -217,7 +218,7 @@
         let sum = 0;
         for (let j = a; j <= z; j++) sum += baro.alt[j];
         nav.t.push(baro.t[k]); nav.alt.push(sum / (z - a + 1));
-        nav.vs.push(z > a ? (baro.alt[z] - baro.alt[a]) / (baro.t[z] - baro.t[a]) : 0); nav.poor.push(false);
+        nav.vs.push(z > a ? (baro.alt[z] - baro.alt[a]) / (baro.t[z] - baro.t[a]) : 0); nav.vs_sd.push(NaN); nav.poor.push(false);
       }
     }
     if (!nav.t.length) throw new Error("This log has no height records (navigation or barometer), so there is no flight to draw.");

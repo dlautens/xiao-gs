@@ -299,7 +299,7 @@
     if (!this.connected() || !this.fix.due()) return null;
     return this.write(encodePhoneLocation(this.Msg, this.fix.take()));
   };
-  // Downlink loss from seq gaps (WEB.md, Links and sim). The Tracker keeps seq across wakes and restarts and starts it
+  // Downlink loss from seq gaps (WEB.md, Links section). The Tracker keeps seq across wakes and restarts and starts it
   // at 0 only with a new log (#1459), so any forward gap is loss, and a backward jump is a new log or
   // a restart and starts a new count. A wrap at 16 bits is a backward jump too: it comes after days of sending, and
   // only packets lost right across it go uncounted. Counts each new seq once.
@@ -385,6 +385,7 @@
     fake_accel: "Accel faked",
     fake_power: "Battery and expander faked",
     fake_rtc: "Clock chip faked",
+    fake_baro: "Barometer faked",
   };
   // Flight's own items before launch, one per reason, each with its own ack. The page shows the reason text.
   // A restart while armed is a notice. Link lost keeps its warning.
@@ -433,9 +434,6 @@
     find_ble: { label: "Turn on rocket Bluetooth", doing: "turning rocket Bluetooth on" },
     find_beeper: { label: "Beep", doing: "asking for the beeper" },
     unlock: { label: "Unlock", doing: "unlocking" },
-    sim_on: { label: "Sim on", doing: "turning sim on" },
-    sim_off: { label: "Sim off", doing: "turning sim off" },
-    sim_boost: { label: "Sim boost", doing: "sim boost" },
     retrieval_profile: { label: "Retrieval profile", doing: "changing the retrieval profile" },
   };
   // Each cmd_result put into words, with the next step for a refusal (a refusal's reason and
@@ -450,12 +448,10 @@
     bad_signature: { text: "refused, bad signature", next: "The ground station and the rocket must be built with the same key file." },
     nogo: { text: "refused, a hard stop is active", next: "Clear the hard stop, then tap again." },
     warn_not_acked: { text: "refused, a warning is not acked", next: "Ack each warning, then tap again." },
-    sim_rule: { text: "refused, sim rule", next: "Sim changes only at pad safe." },
     busy: { text: "refused, rocket busy", next: "Tap again shortly." },
     not_applied: { text: "not applied", next: "Tap again." },
     wrong_path: { text: "refused, not valid on this path", next: "Unlock over Bluetooth or USB, not LoRa." },
     no_beeper: { text: "refused, no beeper on this rocket", next: "Use Turn on rocket Bluetooth instead." },
-    no_sim: { text: "refused, sim isn't in this build", next: "Sim isn't built into the Tracker yet." },
     unknown_option: { text: "refused, this Tracker doesn't know that option", next: "Update the Tracker to the ground station's version, then tap again." },
   };
   // No log open: a log opens only at a power-up, and only with room for it (storage.md, The log), so a full Tracker
@@ -608,9 +604,6 @@
       if (!prof) return null;
       tap.label = "Retrieval profile " + prof.label;
       intent = { cmd: "retrieval_profile", code: prof.number };
-    } else if (name === "sim-on" || name === "sim-off") {
-      tap.label = name === "sim-on" ? "Sim on" : "Sim off";
-      intent = { cmd: name === "sim-on" ? "sim_on" : "sim_off" };
     } else if (name === "unlock") {
       this.confirmUnlock = true;
       tap.label = "Unlock";
@@ -1338,14 +1331,6 @@
     }
     return '<button type="button" class="big" data-press="unlock">Rocket found, unlock</button>';
   };
-  // Sim: one button, the opposite of what the last packet says; none before a packet.
-  Viewer.prototype.simHtml = function () {
-    if (!this.pkt) return '<div class="card">' + row("Sim mode", "no packet yet") + "</div>";
-    const fl = this.bits("flags");
-    return '<div class="card">' + row("Sim mode", (fl.sim ? "ON" : "off") + ", pyro locked out: " + chList(this.field("pyro_locked"), this.bits("pyro_locked")), fl.sim ? "warn" : "") + "</div>" +
-      '<div class="btns"><button type="button" data-press="' + (fl.sim ? "sim-off" : "sim-on") + '">' + (fl.sim ? "Sim off" : "Sim on") + "</button></div>" +
-      '<p class="note">The rocket takes sim on and off only at pad safe.</p>' + this.lastTapHtml();
-  };
   Viewer.prototype.linkHtml = function (nowMs) {
     const e = this.env;
     const ln = this.linkState(nowMs);
@@ -1392,7 +1377,6 @@
       banners: this.bannersHtml(),
       gsLine: this.gsLineHtml(nowMs),
       rocket: this.rocketHtml(nowMs),
-      sim: this.simHtml(),
       link: this.linksHtml(nowMs) +
         (this.err ? '<div class="item stop">' + ICON.stop + '<span class="name">' + esc(this.err) + "</span></div>" : ""),
       build: this.buildHtml(),

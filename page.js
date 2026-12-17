@@ -1,6 +1,6 @@
 /* The control page's wiring (docs/design/web/WEB.md): the two Bluetooth links, the regions they draw, the taps and
  * the once-a-second tick. control.html holds an element r-<name> for each region (head, banners, gsLine, trkLine,
- * rocket, sim, link, build, tracker, trkPhones, trkLink, profile). This file writes nothing of its own. */
+ * rocket, link, build, tracker, trkPhones, trkLink, profile). This file writes nothing of its own. */
 (function () {
   "use strict";
   /* Same UUIDs as firmware/apps/gs/main/gs_ble.hpp (and xiao-tracker ui_ble.h). */
@@ -121,29 +121,13 @@
   }
   document.addEventListener("visibilitychange", tick);
 
-  function hilTestMode() {
-    const host = location.hostname;
-    if (host !== "127.0.0.1" && host !== "localhost") return false;
-    return new URLSearchParams(location.search).get("hil") === "1";
-  }
-
   // Connect: always Chrome's device list. A paired ground station connects with no PIN; one that lost this phone's
-  // pairing asks for it (WEB.md, Connecting). The HIL run's test mode picks the granted device by name instead.
+  // pairing asks for it (WEB.md, Connecting).
   async function connect() {
     if (!navigator.bluetooth) return setSt("", "cant");
     gsHold = true;
     try {
-      let dev;
-      if (hilTestMode()) {
-        const wanted = new URLSearchParams(location.search).get("ble_name") || "";
-        const devices = typeof navigator.bluetooth.getDevices === "function" ? await navigator.bluetooth.getDevices() : [];
-        dev = devices.find(function (d) { return d.name === wanted; });
-        if (!dev) return setSt("", "idle", "test mode: " + (wanted || "no device name") + " is not granted");
-      } else {
-        await gs.connect(navigator.bluetooth);
-        return;
-      }
-      await gs.open(dev);
+      await gs.connect(navigator.bluetooth);
     } catch (e) {
       setSt("", "idle", LogDownload.failText(e));
     }
@@ -190,7 +174,7 @@
   }
 
   if (!navigator.bluetooth) setSt("", "cant");
-  else if (!hilTestMode()) {
+  else {
     reconnect().catch(function (e) { setSt("", "idle", LogDownload.failText(e)); });
     trk.reconnect();
   }

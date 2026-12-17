@@ -52,18 +52,16 @@ const TABLE = {
    }
   },
   "cmd_result": {
-   "doc": "A command's outcome, from an actor's outcome topic or lora's own refusal (wrong_path, replay, busy, not_applied): the packet's cmd_result, and the Tracker's answer to the unlock on Bluetooth and USB (proto/trk_ble_unlock.yaml). none is no outcome yet. no_beeper is a beeper Find refused because no Guide is installed; the page shows 'no beeper on this rocket'. not_applied is 'not applied, tap again'. wrong_path is a command not valid on the path it arrived on. unknown_option is a Bluetooth or USB unlock write that isn't the unlock: ble or usb answers it and flight gets nothing; the page shows 'this Tracker doesn't know that option'. no_sim is a sim command on a build with no on-board sim yet (#653): lora answers it itself so the hold ends at once; the page shows 'sim isn't in this build'. worked_not_logged is a Disarm, Unlock or retrieval-profile change that took effect through the reset copies while the log couldn't take its record (the log full); the page shows 'done, not logged' (docs/design/board/tracker/storage.md, Restart).",
+   "doc": "A command's outcome, from an actor's outcome topic or lora's own refusal (wrong_path, replay, busy, not_applied): the packet's cmd_result, and the Tracker's answer to the unlock on Bluetooth and USB (proto/trk_ble_unlock.yaml). none is no outcome yet. no_beeper is a beeper Find refused because no Guide is installed; the page shows 'no beeper on this rocket'. not_applied is 'not applied, tap again'. wrong_path is a command not valid on the path it arrived on. unknown_option is a Bluetooth or USB unlock write that isn't the unlock: ble or usb answers it and flight gets nothing; the page shows 'this Tracker doesn't know that option'. worked_not_logged is a Disarm, Unlock or retrieval-profile change that took effect through the reset copies while the log couldn't take its record (the log full); the page shows 'done, not logged' (docs/design/board/tracker/storage.md, Restart).",
    "type": "u8",
    "values": {
     "bad_signature": 4,
     "busy": 12,
     "no_beeper": 16,
-    "no_sim": 18,
     "nogo": 5,
     "none": 0,
     "not_applied": 13,
     "replay": 3,
-    "sim_rule": 7,
     "unknown_option": 17,
     "warn_not_acked": 6,
     "worked": 1,
@@ -178,6 +176,11 @@ const TABLE = {
      "no_guide": "show"
     },
     "fake_accel": {
+     "guide": "show",
+     "level": "ok",
+     "no_guide": "show"
+    },
+    "fake_baro": {
      "guide": "show",
      "level": "ok",
      "no_guide": "show"
@@ -348,6 +351,7 @@ const TABLE = {
     "ble_not_reported": 144,
     "ble_off": 145,
     "fake_accel": 177,
+    "fake_baro": 180,
     "fake_not_reported": 176,
     "fake_power": 178,
     "fake_rtc": 179,
@@ -505,27 +509,6 @@ const TABLE = {
      "on_usb": "refuses",
      "send": "retry"
     },
-    "sim_boost": {
-     "code": "zero",
-     "on_ble": "refuses",
-     "on_lora": "takes",
-     "on_usb": "refuses",
-     "send": "retry"
-    },
-    "sim_off": {
-     "code": "zero",
-     "on_ble": "refuses",
-     "on_lora": "takes",
-     "on_usb": "refuses",
-     "send": "retry"
-    },
-    "sim_on": {
-     "code": "zero",
-     "on_ble": "refuses",
-     "on_lora": "takes",
-     "on_usb": "refuses",
-     "send": "retry"
-    },
     "unlock": {
      "code": "zero",
      "on_ble": "takes",
@@ -543,9 +526,6 @@ const TABLE = {
     "find_ble": 14,
     "keepalive": 10,
     "retrieval_profile": 13,
-    "sim_boost": 6,
-    "sim_off": 5,
-    "sim_on": 4,
     "unlock": 12
    }
   },
@@ -641,7 +621,7 @@ const TABLE = {
    }
   }
  },
- "fingerprint": 2240802085,
+ "fingerprint": 392106135,
  "frame": [
   {
    "bytes": {
@@ -5210,7 +5190,7 @@ const TABLE = {
    {
     "fields": [
      {
-      "const": 2240802085,
+      "const": 392106135,
       "count": 1,
       "fingerprint": true,
       "name": "fingerprint",
@@ -5805,7 +5785,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 60709,
+     "const": 4247,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6105,7 +6085,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 60709,
+     "const": 4247,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6187,7 +6167,6 @@ const TABLE = {
       "launch": 1,
       "profile": 6,
       "retrieval": 4,
-      "sim": 5,
       "state": 2
      },
      "name": "event",
@@ -6203,7 +6182,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 2240802085,
+     "const": 392106135,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6806,7 +6785,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 2240802085,
+     "const": 392106135,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -7139,7 +7118,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 2240802085,
+     "const": 392106135,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -7549,7 +7528,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 2240802085,
+     "const": 392106135,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",

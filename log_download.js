@@ -535,7 +535,10 @@
   const CABLE_KEEPALIVE_MS = C.TABLE.constants.usb_frame.keepalive_ms.value;
   const CABLE_ANSWER_MS = 2000; // a read or write with no answer by then failed
   const CABLE_ENTER_MS = 3000; // the board's first status after `cmdmode`
-  const CABLE_ENTER = "\r\ncmdmode\r\n"; // the console command that starts the mode
+  // The console command that starts the mode. The console ends a line at CR or at LF, so a CR LF ending would leave
+  // the LF unread, and the mode's frame reader would count it as a bad frame (#1582). The leading CR ends any
+  // half-typed line.
+  const CABLE_ENTER = "\rcmdmode\r";
 
   // One frame as the board's wire bytes: {channel, op, seq, body} to a zero, then the link frame.
   function encodeUsbFrame(f) {
