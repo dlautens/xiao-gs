@@ -192,6 +192,11 @@ const TABLE = {
      "level": "ok",
      "no_guide": "show"
     },
+    "fake_rtc": {
+     "guide": "show",
+     "level": "ok",
+     "no_guide": "show"
+    },
     "flight_fault_armed_link_lost": {
      "guide": "ack",
      "level": "faulted",
@@ -345,6 +350,7 @@ const TABLE = {
     "fake_accel": 177,
     "fake_not_reported": 176,
     "fake_power": 178,
+    "fake_rtc": 179,
     "flight_fault_armed_link_lost": 136,
     "flight_fault_armed_xiao_restarted": 137,
     "flight_not_reported": 128,
@@ -635,7 +641,7 @@ const TABLE = {
    }
   }
  },
- "fingerprint": 1588404599,
+ "fingerprint": 2240802085,
  "frame": [
   {
    "bytes": {
@@ -5204,7 +5210,7 @@ const TABLE = {
    {
     "fields": [
      {
-      "const": 1588404599,
+      "const": 2240802085,
       "count": 1,
       "fingerprint": true,
       "name": "fingerprint",
@@ -5730,7 +5736,6 @@ const TABLE = {
   "highg_sample": 258,
   "imu_sample": 257,
   "led_request": 1060,
-  "link_baud_change": 1299,
   "link_facts": 1076,
   "link_hello": 1296,
   "link_log_block": 1301,
@@ -5800,7 +5805,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 8567,
+     "const": 60709,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6100,7 +6105,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 8567,
+     "const": 60709,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6198,7 +6203,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1588404599,
+     "const": 2240802085,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6801,7 +6806,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1588404599,
+     "const": 2240802085,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6958,21 +6963,6 @@ const TABLE = {
    "kind": "wire",
    "name": "link_pong",
    "size": 32
-  },
-  {
-   "fields": [
-    {
-     "count": 1,
-     "name": "baud",
-     "offset": 0,
-     "type": "u32",
-     "unit": "1"
-    }
-   ],
-   "id": 1299,
-   "kind": "wire",
-   "name": "link_baud_change",
-   "size": 4
   },
   {
    "fields": [
@@ -7149,7 +7139,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1588404599,
+     "const": 2240802085,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -7559,7 +7549,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1588404599,
+     "const": 2240802085,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",

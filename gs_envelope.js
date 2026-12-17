@@ -384,6 +384,7 @@
     fake_not_reported: "Faked parts not reported",
     fake_accel: "Accel faked",
     fake_power: "Battery and expander faked",
+    fake_rtc: "Clock chip faked",
   };
   // Flight's own items before launch, one per reason, each with its own ack. The page shows the reason text.
   // A restart while armed is a notice. Link lost keeps its warning.
