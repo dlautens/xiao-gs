@@ -270,9 +270,11 @@
       this.down(await down.readValue());
     } catch (e) { /* the notify path is enough */ }
   };
-  // Disconnect: releases the link on purpose, so the ground station advertises again.
+  // Disconnect: releases the link on purpose, so the ground station advertises again, and the drop reports it. With no
+  // link up (the page listening for it, or waiting to try again) the link is idle at once.
   GsLink.prototype.disconnect = function () {
     if (this.connected()) this.dev.gatt.disconnect();
+    else this.hooks.onState("", "idle");
   };
   // One up write, after any write before it. Resolves "" when the ground station took it, else the reason.
   GsLink.prototype.write = function (bytes) {

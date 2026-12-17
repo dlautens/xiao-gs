@@ -141,7 +141,9 @@
     if (!dev) return;
     gsHold = true;
     setSt("", "listening");
-    if (await LogDownload.heard(dev)) return gs.open(dev);
+    const yes = await LogDownload.heard(dev);
+    if (!gsHold) return; // Disconnect ended the listen
+    if (yes) return gs.open(dev);
     setSt("", "not_heard");
   }
 
