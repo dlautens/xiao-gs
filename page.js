@@ -1,6 +1,6 @@
 /* The control page's wiring (docs/design/web/WEB.md): the two Bluetooth links, the regions they draw, the taps and
  * the once-a-second tick. control.html holds an element r-<name> for each region (head, banners, gsLine, trkLine,
- * rocket, link, build, tracker, trkPhones, trkLink, profile). This file writes nothing of its own. */
+ * rocket, sim, link, build, tracker, trkPhones, trkLink, profile). This file writes nothing of its own. */
 (function () {
   "use strict";
   /* Same UUIDs as firmware/apps/gs/main/gs_ble.hpp (and xiao-tracker ui_ble.h). */
@@ -141,9 +141,7 @@
     if (!dev) return;
     gsHold = true;
     setSt("", "listening");
-    const yes = await LogDownload.heard(dev);
-    if (!gsHold) return; // Disconnect ended the listen
-    if (yes) return gs.open(dev);
+    if (await LogDownload.heard(dev)) return gs.open(dev);
     setSt("", "not_heard");
   }
 

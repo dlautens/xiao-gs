@@ -6,7 +6,7 @@
   <title>HT-G4 ground station</title>
   <!-- Which ht-g4 commit this page was mirrored from. tools/web-mirror.sh stamps it (tools/web-stamp.py); a local
        copy keeps "dev". -->
-  <meta name="htg4-page" content="61a12d85">
+  <meta name="htg4-page" content="d82c410f">
   <!-- The phone page: a viewer. Used outdoors on an Android phone in Chrome,
        often one-handed, so type is large, tap targets are at least 48 px, and every colour also
        carries a word or an icon. Self-contained: it loads only the scripts beside it. -->
@@ -145,18 +145,19 @@
       <div id="r-link"></div>
       <div id="r-trkLink"></div>
     </div></details>
+    <details class="fold" name="sec" id="s-sim"><summary>Sim</summary><div class="in"><div id="r-sim"></div></div></details>
   </main>
   <p class="note" id="r-build"></p>
   <p class="note"><a href="./">Setup</a></p>
-  <script src="htg4_msg.js?v=61a12d85"></script>
-  <script src="patch.js?v=61a12d85"></script>
-  <script src="gs_envelope.js?v=61a12d85"></script>
-  <script src="flight_log.js?v=61a12d85"></script>
-  <script src="log_download.js?v=61a12d85"></script>
-  <script src="flight_profile.js?v=61a12d85"></script>
-  <script src="page.js?v=61a12d85"></script>
+  <script src="htg4_msg.js?v=d82c410f"></script>
+  <script src="patch.js?v=d82c410f"></script>
+  <script src="gs_envelope.js?v=d82c410f"></script>
+  <script src="flight_log.js?v=d82c410f"></script>
+  <script src="log_download.js?v=d82c410f"></script>
+  <script src="flight_profile.js?v=d82c410f"></script>
+  <script src="page.js?v=d82c410f"></script>
   <script>
-  // The layout: three sections, one open at a time (details name=sec). Every section starts folded. The open one is
+  // The layout: four sections, one open at a time (details name=sec). Every section starts folded. The open one is
   // the page's own state, kept in the address (#tracker) so a reload keeps it; only a tap on a title changes it.
   // Opening one brings its title up under the pinned top, once the section it replaces has folded (each fold's
   // toggle comes as its own event).
