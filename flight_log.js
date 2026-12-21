@@ -83,7 +83,23 @@
     };
     let zero = 0;
     const timeOf = function (boardUs, k) { return gpsOf(Number(boardUs) / 1e6, k) - zero; };
-    const tOf = recs.map(function (r, i) { return timeOf(r.t_us, restartOf[i]); });
+    // A fix whose receiver time is valid (validTime and fullyResolved) sits at its own GPS time, in the week nearest
+    // its board time's, plus the receiver's output lag (the median, over the restart's fixes, of their board stamps'
+    // clock time less their time of week): board time across Retrieval's deep sleeps is only roughly right, and those
+    // wakes log no model of their own (#1692). The lag is each restart's own: a restart with no model takes its
+    // clock from its fixes' own times, so its lag is zero.
+    const timed = function (r) { return r.name === "gps_pvt" && r.values && (r.values.rx_valid & 6) === 6; };
+    const gOf = recs.map(function (r, i) { return gpsOf(Number(r.t_us) / 1e6, restartOf[i]); });
+    const ownOf = function (g, v) {
+      const tow = v.itow_ms / 1000;
+      return Math.round((g - tow) / WEEK_S) * WEEK_S + tow;
+    };
+    const lags = fits.map(function () { return []; });
+    recs.forEach(function (r, i) { if (timed(r)) lags[restartOf[i]].push(gOf[i] - ownOf(gOf[i], r.values)); });
+    const lag = lags.map(function (l) { return l.length ? median(l) : 0; });
+    const tOf = recs.map(function (r, i) {
+      return timed(r) ? ownOf(gOf[i], r.values) + lag[restartOf[i]] : gOf[i];
+    });
     const order = recs.map(function (r, i) { return i; }).sort(function (a, b) { return tOf[a] - tOf[b]; });
     if (recs.length) zero = tOf[order[0]] - Number(recs[order[0]].t_us) / 1e6;   // log time starts near board time
 

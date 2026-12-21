@@ -466,11 +466,10 @@
     this.chr = chr;
     h.onStatus(parseStatus(await this.track(chr.status.readValue())), true);
     h.onState(true, "", "up");
-    // The flight profile's read, as bytes (flight_profile.js parses it), or null with why it is missing:
-    // over the cable it is not carried yet (#1111); a Bluetooth build with no characteristic has none.
+    // The flight profile's read, as bytes (flight_profile.js parses it), or null when the build has none.
     if (h.onProfile) {
       if (chr.profile) h.onProfile(bytesOf(await this.track(chr.profile.readValue())));
-      else h.onProfile(null, this.dev.cable ? "the profile is not carried over the cable" : "this Tracker build has no flight profile");
+      else h.onProfile(null, "this Tracker build has no flight profile");
     }
     if (h.onTextlog) {
       h.onTextlog(chr.textlog ? parseTextlog(await this.track(chr.textlog.readValue())) : { err: "this Tracker link has no text-log settings" });
@@ -608,14 +607,12 @@
   };
   CableDevice.prototype.server = function () {
     const self = this;
-    const served = [USB_CH.status, USB_CH.commands, USB_CH.data, USB_CH.unlock];
     return {
       getPrimaryService: function () {
         return Promise.resolve({
           getCharacteristic: function (uuid) {
             const ch = parseInt(String(uuid).slice(7, 8), 16);
-            // The flight profile and the text-log settings are not carried over the cable: as a link with none.
-            if (served.indexOf(ch) < 0) return Promise.reject(new Error("not over the cable"));
+            if (!(ch > USB_CH.mode && ch <= USB_CH.verdict)) return Promise.reject(new Error("not over the cable"));
             if (!self.chars[ch]) self.chars[ch] = new CableChar(self, ch);
             return Promise.resolve(self.chars[ch]);
           },
@@ -975,8 +972,7 @@
     }
     this.err = "";
     this.status = st;
-    // Over the cable a list write is refused (#1111); a later status is not that list's answer.
-    if (!read && !this.overCable) this.listed = true;
+    if (!read) this.listed = true;
     // A delete storage accepted ends with the log leaving the list; a refusal changes nothing, so no status follows
     // it, and the row shows storage's verdict instead (onVerdict, #1077).
     const gone = this.deleting;
@@ -1529,11 +1525,7 @@
         hold = false;
         resume = 0;
         session.overCable = true;
-        tracker.connectCable(navigator.serial).then(function (err) {
-          // The list write's own answer: refused over the cable today, so the list stays unanswered.
-          if (!err) session.listed = true;
-          draw();
-        }).catch(failed);
+        tracker.connectCable(navigator.serial).then(function () { draw(); }).catch(failed);
       }
       else if (act === "download") run(session.download(id));
       else if (act === "stop") run(session.stop());

@@ -310,9 +310,9 @@ const TABLE = {
      "no_guide": "block"
     },
     "lora_send_failing": {
-     "guide": "block",
-     "level": "faulted",
-     "no_guide": "block"
+     "guide": "show",
+     "level": "degraded",
+     "no_guide": "show"
     },
     "pack_below_warning": {
      "guide": "ack",
@@ -620,7 +620,8 @@ const TABLE = {
     "profile": 6,
     "status": 2,
     "textlog": 7,
-    "unlock": 5
+    "unlock": 5,
+    "verdict": 8
    }
   },
   "usb_op": {
@@ -637,7 +638,7 @@ const TABLE = {
    }
   }
  },
- "fingerprint": 183290890,
+ "fingerprint": 1217673918,
  "frame": [
   {
    "bytes": {
@@ -4937,12 +4938,19 @@ const TABLE = {
     },
     {
      "count": 1,
+     "name": "ticket",
+     "offset": 4,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
      "enum": {
       "delete": 2,
       "mark_copied": 1
      },
      "name": "op",
-     "offset": 4,
+     "offset": 8,
      "type": "u8",
      "unit": "1"
     },
@@ -4952,14 +4960,14 @@ const TABLE = {
      },
      "count": 1,
      "name": "flags",
-     "offset": 5,
+     "offset": 9,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 2,
      "name": "pad0",
-     "offset": 6,
+     "offset": 10,
      "type": "u8",
      "unit": "1"
     }
@@ -4967,13 +4975,97 @@ const TABLE = {
    "id": 1069,
    "kind": "bus",
    "name": "usb_log_request",
-   "size": 8
+   "size": 12
   },
   {
    "fields": [
     {
      "count": 1,
-     "name": "lines",
+     "name": "ticket",
+     "offset": 0,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "log_id",
+     "offset": 4,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum": {
+      "delete": 2,
+      "mark_copied": 1
+     },
+     "name": "op",
+     "offset": 8,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum_ref": "log_verdict",
+     "name": "verdict",
+     "offset": 9,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 2,
+     "name": "pad0",
+     "offset": 10,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 1092,
+   "kind": "bus",
+   "name": "usb_log_verdict",
+   "size": 12
+  },
+  {
+   "fields": [
+    {
+     "count": 1,
+     "name": "ticket",
+     "offset": 0,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "len",
+     "offset": 4,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 3,
+     "name": "pad0",
+     "offset": 5,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 136,
+     "name": "record",
+     "offset": 8,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 1093,
+   "kind": "bus",
+   "name": "usb_profile_write",
+   "size": 144
+  },
+  {
+   "fields": [
+    {
+     "count": 1,
+     "name": "actions",
      "offset": 0,
      "type": "u32",
      "unit": "1"
@@ -4990,9 +5082,20 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "count": 3,
-     "name": "pad0",
+     "count": 1,
+     "enum": {
+      "command": 1,
+      "console": 0
+     },
+     "name": "mode",
      "offset": 5,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 2,
+     "name": "pad0",
+     "offset": 6,
      "type": "u8",
      "unit": "1"
     }
@@ -5133,7 +5236,7 @@ const TABLE = {
    {
     "fields": [
      {
-      "const": 183290890,
+      "const": 1217673918,
       "count": 1,
       "fingerprint": true,
       "name": "fingerprint",
@@ -5573,6 +5676,8 @@ const TABLE = {
   "trk_unlock_answer": 1082,
   "trk_unlock_request": 1041,
   "usb_log_request": 1069,
+  "usb_log_verdict": 1092,
+  "usb_profile_write": 1093,
   "usb_state": 1089,
   "usb_unlock_request": 1070,
   "valid_command": 1038
@@ -5581,7 +5686,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 52234,
+     "const": 15038,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -5891,7 +5996,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 52234,
+     "const": 15038,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -5988,7 +6093,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 183290890,
+     "const": 1217673918,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6591,7 +6696,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 183290890,
+     "const": 1217673918,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6938,7 +7043,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 183290890,
+     "const": 1217673918,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -7348,7 +7453,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 183290890,
+     "const": 1217673918,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",

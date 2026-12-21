@@ -369,7 +369,7 @@
     logger_psram_missing: "No PSRAM: not logging",
     lora_not_reported: "LoRa not reported",
     lora_radio_faulted: "LoRa fault",
-    lora_send_failing: "LoRa sends failing",
+    lora_send_failing: "LoRa sends were failing until this packet",
     pack_not_reported: "Battery not reported",
     pack_below_warning: "Battery low (warning)",
     pack_low: "Battery too low to fly",
