@@ -208,7 +208,7 @@
     this.hooks = hooks;
     this.dev = null;
     this.up = null;
-    this.watched = null; // the device whose disconnect this link listens for
+    this.listened = new WeakSet(); // the devices and characteristics open has put its listener on
     this.writing = Promise.resolve();
     this.fix = new PhoneFix();
     // Set when the ground station states another protocol (docs/design/messages.md, The protocol): from then on, on
@@ -247,17 +247,21 @@
       up = null; // a ground station with no up characteristic: every tap reports not sent
     }
     await down.startNotifications();
-    down.addEventListener("characteristicvaluechanged", function (ev) {
+    // A device, and its characteristics, can outlive an open, so each gets its listener once: two would handle each
+    // notify twice.
+    const listen = function (on, type, fn) {
+      if (self.listened.has(on)) return;
+      self.listened.add(on);
+      on.addEventListener(type, fn);
+    };
+    listen(down, "characteristicvaluechanged", function (ev) {
       if (ev.target.value) self.down(ev.target.value);
     });
-    if (this.watched !== dev) {
-      this.watched = dev;
-      dev.addEventListener("gattserverdisconnected", function () {
-        self.up = null;
-        self.fix.reset();
-        h.onState("disconnected", "disconnected");
-      });
-    }
+    listen(dev, "gattserverdisconnected", function () {
+      self.up = null;
+      self.fix.reset();
+      h.onState("disconnected", "disconnected");
+    });
     this.dev = dev;
     this.up = up;
     h.onState("subscribed", "connected");
@@ -388,6 +392,7 @@
     fake_power: "Battery and expander faked",
     fake_rtc: "Clock chip faked",
     fake_baro: "Barometer faked",
+    fake_flash: "Log flash faked",
   };
   // Flight's own items before launch, one per reason, each with its own ack. The page shows the reason text.
   // A restart while armed is a notice. Link lost keeps its warning.
@@ -440,7 +445,7 @@
   };
   // Each cmd_result put into words, with the next step for a refusal (a refusal's reason and
   // next step stay until a new command or a state change). The rocket decides; the page only reads it.
-  // worked_not_logged took effect through the reset copies while the log couldn't take its record (tracker/
+  // worked_not_logged took effect through the RTC-memory copy while the log couldn't take its record (tracker/
   // storage.md, Restart): it shows as worked, with what it means.
   const RESULT = {
     worked: { text: "worked" },

@@ -5,17 +5,23 @@
  *             restarts, navFromBaro, noLaunch,
  *             navFrame  "pad" when the log has navigation records, null when navigation is absent.
  *                       alt below is height above the pad}
- *   pad      {lat, lon, hMsl}          hMsl is the pad's height above mean sea level
+ *   pad      {lat, lon, hMsl, hMslSigma, mslLow}  hMsl is the pad's height above mean sea level;
+ *                                        hMslSigma is its 1-sigma (null when the log has no GPS pad);
+ *                                        mslLow is true when that GPS altitude was measured on the ground
  *   tStart, tEnd                       seconds from Launch, like every t below
  *   nav      {t[], alt[], vs[], poor[]}   navigation's height above the pad (m) and vertical speed (m/s)
  *   baro     {t[], alt[]}              barometer height above the pad (m)
- *   gps      {t[], lat[], lon[], h[], sv[], hdop[]}   h is height above the pad (m)
+ *   gps      {t[], lat[], lon[], h[], sv[], hdop[], fix3d[], vAcc[]}   h is height above the pad (m);
+ *                                        fix3d is true for a 3D fix (a height needs 3D);
+ *                                        vAcc is the fix's vertical accuracy (m)
  *   states   [{t, s}]                  the one state list, lower case
  *   events   [{t, kind, alt?}]         launch, burnout, apogee, landing
  *   marks    [{t, kind}]               open, reboot, close
  *   commands [{t, name, result}]
  *   gpsLost  [{t0, t1}]
- *   text     [{t, scope, text}]
+ *   gpsDropped [{t0, t1, n}]             a gap in flight the logger counted n GPS drops across: not GPS loss
+ *   dropped  {gps, baro, accel, nav, facts, text, guide, state} samples the logger dropped, null with no account
+ *   text     [{t, scope, text, repeat?}]  repeat {count, span}: a warning or error repeated count times over span s
  *   records  [{name, count, bytes}]
  */
 (function (root) {
@@ -93,12 +99,47 @@
     const iLand = Math.max(0, Math.min(f.gps.t.length - 1, lowerBound(f.gps.t, endT)));
     const le = east.length ? east[iLand] : NaN, ln = north.length ? north[iLand] : NaN;
     const bearing = (Math.atan2(le, ln) * 180 / Math.PI + 360) % 360;
+    const tApogee = apogee ? apogee.t : tPeak;
+    // GPS apogee: a 3D fix within about 2 s of apogee, height above the pad's GPS altitude, with
+    // 1-sigma the pad fact's uncertainty and that fix's vertical accuracy combined in quadrature.
+    // Nothing when no such fix, no GPS pad, or the pad GPS altitude was not measured on the ground.
+    const NEAR_APOGEE_S = 2;
+    let gpsApogee = null;
+    const padSigma = f.pad.hMslSigma;
+    const hasGpsPad = padSigma !== null;
+    const padOnGround = hasGpsPad && f.pad.mslLow;
+    if (padOnGround && f.gps.t.length) {
+      let best = -1, bestDt = Infinity;
+      for (let i = 0; i < f.gps.t.length; i++) {
+        if (!f.gps.fix3d[i]) continue;
+        const dt = Math.abs(f.gps.t[i] - tApogee);
+        if (dt <= NEAR_APOGEE_S && dt < bestDt) { best = i; bestDt = dt; }
+      }
+      if (best >= 0) {
+        gpsApogee = { alt: f.gps.h[best], sigma: Math.hypot(padSigma, f.gps.vAcc[best]), t: f.gps.t[best] };
+      }
+    }
+    // Retrieval GPS height: each 3D fix in Retrieval, where one exists. The chart's whole-flight
+    // window ends shortly after landing, so these heights would otherwise not be shown.
+    const retrievalGps = [];
+    if (hasGpsPad && f.gps.t.length) {
+      const stateAt = function (t) {
+        let s = f.states[0] ? f.states[0].s : "";
+        f.states.forEach(function (x) { if (x.t <= t) s = x.s; });
+        return s;
+      };
+      for (let i = 0; i < f.gps.t.length; i++) {
+        if (!f.gps.fix3d[i]) continue;
+        if (stateAt(f.gps.t[i]) === "retrieval") retrievalGps.push({ t: f.gps.t[i], h: f.gps.h[i] });
+      }
+    }
     return {
-      apogeeAlt: apogeeAlt, tPeak: tPeak, tApogee: apogee ? apogee.t : tPeak, tTouch: tTouch, tLanding: endT,
+      apogeeAlt: apogeeAlt, tPeak: tPeak, tApogee: tApogee, tTouch: tTouch, tLanding: endT,
       maxVs: maxVs, descentRate: n ? -sum / n : NaN,
       east: east, north: north, landE: le, landN: ln, landLat: f.gps.lat[iLand], landLon: f.gps.lon[iLand],
       drift: Math.hypot(le, ln), bearing: bearing, compass: COMPASS[Math.round(bearing / 22.5) % 16],
-      landSv: f.gps.sv[iLand], landHdop: f.gps.hdop[iLand]
+      landSv: f.gps.sv[iLand], landHdop: f.gps.hdop[iLand],
+      gpsApogee: gpsApogee, retrievalGps: retrievalGps
     };
   }
 
@@ -321,6 +362,8 @@
   // one, and can be called again with another. The chart controls are wired once, on the first flight.
   let f = null, d = null, ui = null, WHOLE = null, ASCENT = null, bands = [], marks = [], landText = "", wired = false, shown = false;
   const charts = [];
+  const DROP_NAMES = { gps: "GPS", baro: "barometer", accel: "accelerometer", nav: "navigation", facts: "health facts",
+    text: "text lines", guide: "Guide", state: "state records" };
   const RECORD_NAMES = { gps_pvt: "GPS fixes", trk_baro: "Barometer samples",
     trk_nav: "Navigation results", reported_state: "Flight state", trk_event: "Flight events",
     valid_command: "Commands", trk_command_outcome: "Command answers", command_state: "Command counter", text_line: "Text lines",
@@ -429,30 +472,35 @@
 
     // Share picture: the summary, the height chart and the track as one image.
     $("fr-share").addEventListener("click", function () {
-      const K = 3, W = 360, H = 800, cv = document.createElement("canvas");
+      const gpsLine = d.gpsApogee ? $("fr-gps-apogee").textContent : "";
+      const extra = gpsLine ? 24 : 0;
+      const K = 3, W = 360, H = 800 + extra, cv = document.createElement("canvas");
       cv.width = W * K; cv.height = H * K;
       const ctx = cv.getContext("2d"); ctx.scale(K, K);
       ctx.fillStyle = C.ground; ctx.fillRect(0, 0, W, H);
-      ctx.fillStyle = C.flight; ctx.fillRect(0, 0, W, 132);
+      ctx.fillStyle = C.flight; ctx.fillRect(0, 0, W, 132 + extra);
       ctx.fillStyle = "#fff"; ctx.textBaseline = "alphabetic"; ctx.textAlign = "left";
       ctx.font = "700 12px " + FONT; ctx.fillText("HT-G4 FLIGHT" + (f.meta.demo ? " · DEMO DATA" : f.meta.sim ? " · SIM" : ""), 16, 28);
       ctx.font = "800 54px " + FONT; ctx.fillText($("fr-apogee").textContent, 16, 84);
-      ctx.font = "600 15px " + FONT; ctx.fillText($("fr-when").textContent, 16, 112);
+      ctx.font = "600 15px " + FONT;
+      const lineW = W - 32;
+      ctx.fillText($("fr-when").textContent, 16, 112, lineW);
+      if (gpsLine) ctx.fillText(gpsLine, 16, 132, lineW);
       const cells = [["Top speed", Math.round(d.maxVs) + " m/s"], ["To apogee", fmtDur(d.tPeak)], ["Descent", d.descentRate.toFixed(1) + " m/s"], ["Drift " + d.compass, Math.round(d.drift) + " m"]];
       cells.forEach(function (c, i) {
         const x = 12 + i * 85;
-        ctx.fillStyle = C.card; ctx.beginPath(); ctx.roundRect(x, 144, 81, 56, 10); ctx.fill();
-        ctx.fillStyle = C.dim; ctx.font = "600 11px " + FONT; ctx.fillText(c[0], x + 8, 164);
-        ctx.fillStyle = C.ink; ctx.font = "800 15px " + FONT; ctx.fillText(c[1], x + 8, 186);
+        ctx.fillStyle = C.card; ctx.beginPath(); ctx.roundRect(x, 144 + extra, 81, 56, 10); ctx.fill();
+        ctx.fillStyle = C.dim; ctx.font = "600 11px " + FONT; ctx.fillText(c[0], x + 8, 164 + extra);
+        ctx.fillStyle = C.ink; ctx.font = "800 15px " + FONT; ctx.fillText(c[1], x + 8, 186 + extra);
       });
       const block = function (y, h, draw) {
         ctx.fillStyle = C.card; ctx.beginPath(); ctx.roundRect(12, y, W - 24, h, 12); ctx.fill();
         ctx.save(); ctx.translate(12, y); ctx.beginPath(); ctx.roundRect(0, 0, W - 24, h, 12); ctx.clip(); draw(W - 24, h); ctx.restore();
       };
-      block(212, 230, function (w, h) { drawChart(ctx, w, h, { x0: WHOLE[0], x1: WHOLE[1], series: [{ t: f.nav.t, v: f.nav.alt, color: C.nav, width: 2.5 }], bands: bands, marks: marks, unit: "m above the pad" }); });
-      if (f.gps.t.length) block(454, 310, function (w, h) { drawTrack(ctx, w, h, f, d, { map: ui.map }); });
+      block(212 + extra, 230, function (w, h) { drawChart(ctx, w, h, { x0: WHOLE[0], x1: WHOLE[1], series: [{ t: f.nav.t, v: f.nav.alt, color: C.nav, width: 2.5 }], bands: bands, marks: marks, unit: "m above the pad" }); });
+      if (f.gps.t.length) block(454 + extra, 310, function (w, h) { drawTrack(ctx, w, h, f, d, { map: ui.map }); });
       ctx.fillStyle = C.dim; ctx.font = "12px " + FONT; ctx.textBaseline = "alphabetic"; ctx.textAlign = "left";
-      if (landText) ctx.fillText("Landing " + landText, 16, 786);
+      if (landText) ctx.fillText("Landing " + landText, 16, 786 + extra);
       const out = $("fr-shareout"), img = $("fr-shareimg");
       let url;
       try { url = cv.toDataURL("image/png"); } catch (e) { $("fr-sharenote").textContent = "The picture could not be made with the map on. Turn the map off and try again."; out.hidden = false; return; }
@@ -498,13 +546,21 @@
     if (!wired) { wire(); wired = true; }
     press($("fr-w-whole"), true); press($("fr-w-ascent"), false);
     [["fr-k-baro", true], ["fr-k-gps", true], ["fr-map-off", true], ["fr-map-streets", false], ["fr-map-aerial", false]].forEach(function (p) { press($(p[0]), p[1]); });
-    ["fr-tiles", "fr-timeline", "fr-gpsfacts", "fr-logfacts", "fr-records", "fr-text"].forEach(function (id) { $(id).textContent = ""; });
+    ["fr-tiles", "fr-timeline", "fr-gpsfacts", "fr-logfacts", "fr-records", "fr-text", "fr-retrieval-gps"].forEach(function (id) { $(id).textContent = ""; });
     $("fr-shareout").hidden = true;
 
     // Header
     $("fr-name").textContent = f.meta.name;
     $("fr-apogee").textContent = Math.round(d.apogeeAlt) + " m";
-    let when = launched ? "above the pad" : "highest, no launch in this log";
+    const gpsA = $("fr-gps-apogee");
+    if (d.gpsApogee) {
+      gpsA.hidden = false;
+      gpsA.textContent = "apogee (GPS) " + Math.round(d.gpsApogee.alt) + " ± " + Math.round(d.gpsApogee.sigma) + " m";
+    } else {
+      gpsA.hidden = true;
+      gpsA.textContent = "";
+    }
+    let when = launched ? (d.gpsApogee ? "apogee (baro) · above the pad" : "above the pad") : "highest, no launch in this log";
     if (f.meta.launchUtcMs !== null && launched) {
       const at = new Date(f.meta.launchUtcMs);
       when += " · " + at.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) + ", " + at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
@@ -552,6 +608,7 @@
       if (f.events.some(function (e) { return e.kind === "landing"; })) rows.push({ t: d.tLanding, k: "ev", text: "Landing confirmed, retrieval starts" });
     }
     f.gpsLost.forEach(function (g) { rows.push({ t: g.t0, k: "warn", text: "GPS fix lost for " + (g.t1 - g.t0).toFixed(1) + " s" }); });
+    f.gpsDropped.forEach(function (g) { rows.push({ t: g.t0, k: "warn", text: g.n + " GPS fixes dropped by the logger", sub: "over " + (g.t1 - g.t0).toFixed(1) + " s" }); });
     rows.sort(function (a, b) { return a.t - b.t; });
     rows.forEach(function (r) {
       const row = el("div", "trow k-" + r.k);
@@ -575,6 +632,9 @@
     kv("fr-logfacts", "Length", fmtDur(f.tEnd - f.tStart));
     kv("fr-logfacts", "Damaged bytes skipped", String(f.meta.skippedBytes), f.meta.skippedBytes ? "v-warn" : "");
     kv("fr-logfacts", "Restarts", String(f.marks.filter(function (m) { return m.kind === "reboot"; }).length));
+    const lost = f.dropped && Object.keys(DROP_NAMES).filter(function (s) { return f.dropped[s]; });
+    kv("fr-logfacts", "Samples dropped", !f.dropped ? "not in this log" : lost.length ?
+      lost.map(function (s) { return DROP_NAMES[s] + " " + f.dropped[s].toLocaleString(); }).join(", ") : "none", lost && lost.length ? "v-warn" : "");
     const total = f.records.reduce(function (s, r) { return s + r.bytes; }, 0);
     f.records.slice().sort(function (a, b) { return b.bytes - a.bytes; }).forEach(function (r) {
       const row = el("div", "rec");
@@ -584,8 +644,23 @@
       $("fr-records").appendChild(row);
     });
     f.text.forEach(function (l) {
-      const row = el("div", "tx"); row.appendChild(el("span", "tt", fmtT(l.t))); row.appendChild(el("span", "", l.scope + ": " + l.text)); $("fr-text").appendChild(row);
+      const row = el("div", "tx"); row.appendChild(el("span", "tt", fmtT(l.t))); row.appendChild(el("span", "", l.scope + ": " + l.text +
+        (l.repeat ? "  (×" + l.repeat.count.toLocaleString() + " over " + fmtDur(l.repeat.span) + ")" : "")));
+      $("fr-text").appendChild(row);
     });
+
+    const ret = $("fr-retrieval");
+    if (d.retrievalGps.length) {
+      ret.hidden = false;
+      d.retrievalGps.forEach(function (g) {
+        const r = el("div", "row");
+        r.appendChild(el("span", "k", "GPS height " + fmtT(g.t)));
+        r.appendChild(el("span", "v", Math.round(g.h) + " m"));
+        $("fr-retrieval-gps").appendChild(r);
+      });
+    } else {
+      ret.hidden = true;
+    }
 
     redraw();
   }

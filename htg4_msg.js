@@ -52,7 +52,7 @@ const TABLE = {
    }
   },
   "cmd_result": {
-   "doc": "A command's outcome, from an actor's outcome topic or lora's own refusal (wrong_path, replay, busy, not_applied): the packet's cmd_result, and the Tracker's answer to the unlock on Bluetooth and USB (proto/trk_ble_unlock.yaml). none is no outcome yet. no_beeper is a beeper Find refused because no Guide is installed; the page shows 'no beeper on this rocket'. not_applied is 'not applied, tap again'. wrong_path is a command not valid on the path it arrived on. unknown_option is a Bluetooth or USB unlock write that isn't the unlock: ble or usb answers it and flight gets nothing; the page shows 'this Tracker doesn't know that option'. worked_not_logged is a Disarm, Unlock or retrieval-profile change that took effect through the reset copies while the log couldn't take its record (the log full); the page shows 'done, not logged' (docs/design/board/tracker/storage.md, Restart).",
+   "doc": "A command's outcome, from an actor's outcome topic or lora's own refusal (wrong_path, replay, busy, not_applied): the packet's cmd_result, and the Tracker's answer to the unlock on Bluetooth and USB (proto/trk_ble_unlock.yaml). none is no outcome yet. no_beeper is a beeper Find refused because no Guide is installed; the page shows 'no beeper on this rocket'. not_applied is 'not applied, tap again'. wrong_path is a command not valid on the path it arrived on. unknown_option is a Bluetooth or USB unlock write that isn't the unlock: ble or usb answers it and flight gets nothing; the page shows 'this Tracker doesn't know that option'. worked_not_logged is a Disarm, Unlock or retrieval-profile change that took effect through the RTC-memory copy while the log couldn't take its record (the log full); the page shows 'done, not logged' (docs/design/board/tracker/storage.md, Restart).",
    "type": "u8",
    "values": {
     "bad_signature": 4,
@@ -113,7 +113,7 @@ const TABLE = {
      "enum": "health_class"
     }
    },
-   "doc": "One health item: source (high nibble) and reason (low nibble), severity ordered inside each source by band (see the file head). The table gives each its level and its class with no Guide and with a Guide (health.md, the table under Two lists, by mission). An unknown item reads as faulted and blocks, so a newer reason never lets Arm through on an older reader.",
+   "doc": "One health item: source (high nibble) and reason (low nibble) (see the file head). The table gives each its level and its class with no Guide and with a Guide (health.md, the table under Two lists, by mission). An unknown item reads as faulted and blocks, so a newer reason never lets Arm through on an older reader.",
    "table": {
     "accel_faulted": {
      "guide": "ack",
@@ -181,6 +181,11 @@ const TABLE = {
      "no_guide": "show"
     },
     "fake_baro": {
+     "guide": "show",
+     "level": "ok",
+     "no_guide": "show"
+    },
+    "fake_flash": {
      "guide": "show",
      "level": "ok",
      "no_guide": "show"
@@ -352,6 +357,7 @@ const TABLE = {
     "ble_off": 145,
     "fake_accel": 177,
     "fake_baro": 180,
+    "fake_flash": 181,
     "fake_not_reported": 176,
     "fake_power": 178,
     "fake_rtc": 179,
@@ -621,7 +627,7 @@ const TABLE = {
    }
   }
  },
- "fingerprint": 392106135,
+ "fingerprint": 1018829083,
  "frame": [
   {
    "bytes": {
@@ -1852,6 +1858,21 @@ const TABLE = {
    "kind": "bus",
    "name": "gps_health",
    "size": 36
+  },
+  {
+   "fields": [
+    {
+     "count": 1,
+     "name": "itow_ms",
+     "offset": 0,
+     "type": "u32",
+     "unit": "ms"
+    }
+   ],
+   "id": 1042,
+   "kind": "bus",
+   "name": "gps_pps",
+   "size": 4
   },
   {
    "fields": [
@@ -5190,7 +5211,7 @@ const TABLE = {
    {
     "fields": [
      {
-      "const": 392106135,
+      "const": 1018829083,
       "count": 1,
       "fingerprint": true,
       "name": "fingerprint",
@@ -5684,6 +5705,7 @@ const TABLE = {
   "flight_profile": 1080,
   "flight_state": 515,
   "gps_health": 1043,
+  "gps_pps": 1042,
   "gps_pvt": 1025,
   "gps_raw": 1044,
   "gps_week": 1045,
@@ -5784,7 +5806,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 4247,
+     "const": 6427,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6084,7 +6106,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 4247,
+     "const": 6427,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6181,7 +6203,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 392106135,
+     "const": 1018829083,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6610,7 +6632,7 @@ const TABLE = {
     },
     {
      "count": 1,
-     "name": "pad0",
+     "name": "ask",
      "offset": 3,
      "type": "u8",
      "unit": "1"
@@ -6666,15 +6688,15 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "bits": {
-      "bad_offset": 2,
-      "id_mismatch": 1,
-      "record_too_big": 3,
-      "refused": 4,
-      "sending": 0
-     },
      "count": 1,
-     "name": "flags",
+     "enum": {
+      "cant_read": 3,
+      "ended": 2,
+      "none": 0,
+      "refused": 4,
+      "sending": 1
+     },
+     "name": "send",
      "offset": 3,
      "type": "u8",
      "unit": "1"
@@ -6784,7 +6806,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 392106135,
+     "const": 1018829083,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6798,12 +6820,26 @@ const TABLE = {
      "offset": 164,
      "type": "u32",
      "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "ask",
+     "offset": 168,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 7,
+     "name": "pad0",
+     "offset": 169,
+     "type": "u8",
+     "unit": "1"
     }
    ],
    "id": 1295,
    "kind": "wire",
    "name": "trk_ble_status",
-   "size": 168
+   "size": 176
   },
   {
    "fields": [
@@ -7117,7 +7153,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 392106135,
+     "const": 1018829083,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -7527,7 +7563,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 392106135,
+     "const": 1018829083,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",

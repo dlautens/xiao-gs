@@ -63,7 +63,7 @@
   const CHUNK_FLAG = bitsOf(CHUNK.head.fields.find(function (f) { return f.name === "flags"; }));
   // The largest payload: one notify at the boards' ATT MTU of 247 (proto/trk_ble_chunk.yaml).
   const PAYLOAD_MAX = CHUNK.bytes.max;
-  const STATUS_FLAG = bitsOf(C.fieldOf("trk_ble_status", "flags"));
+  const SEND = C.enumOf(C.fieldOf("trk_ble_status", "send"));
   const LOG_FLAG = bitsOf(C.fieldOf("trk_ble_status", "log_flags"));
   const ROOM = bitsOf(C.fieldOf("trk_ble_status", "room"));
   const LIST_MAX = C.fieldOf("trk_ble_status", "log_id").count;
@@ -101,7 +101,8 @@
     return {
       state: m.state,
       radio: m.radio,
-      flags: m.flags,
+      send: m.send, // the last send: sending, how it ended, or none (proto/trk_ble_status.yaml)
+      ask: m.ask, // the ask send answers
       room: m.room,
       freeKib: m.free_kib, // storage's erased room, whole KiB rounded down, 65535 for that or more
       needKib: m.need_kib, // the erased room an Arm needs, whole KiB rounded up, 65535 for that or more
@@ -131,9 +132,11 @@
     };
   }
 
-  // flags: a delete's uncopied_ok (the person confirmed deleting a log that isn't copied), else 0.
-  function encodeCommand(op, logId, offset, flags, M) {
-    return codec(M).encodeWire("trk_ble_command", { op: op, flags: (flags || 0) & 0xff, log_id: logId >>> 0, offset: offset >>> 0 });
+  // flags: a delete's uncopied_ok (the person confirmed deleting a log that isn't copied), else 0. ask: a send's ask
+  // number, which the status echoes, else 0.
+  function encodeCommand(op, logId, offset, flags, ask, M) {
+    return codec(M).encodeWire("trk_ble_command", { op: op, flags: (flags || 0) & 0xff, ask: (ask || 0) & 0xff,
+      log_id: logId >>> 0, offset: offset >>> 0 });
   }
 
   function encodeChunk(logId, offset, flags, payload, M) {
@@ -253,20 +256,14 @@
     return Promise.resolve(write).then(function () { return read(JUDGED_POLLS); });
   }
 
-  // The status flags as the reasons the page shows (proto/trk_ble_status.yaml flags). sending is a
-  // state, not a reason, so it has no text here.
-  const STATUS_REASON = [
-    [STATUS_FLAG.refused, "download refused: the Tracker sends logs only in Safe or in Retrieval, " +
-      "and only in a format it reads"],
-    [STATUS_FLAG.id_mismatch, "the last request named a log the Tracker does not have; the list is read again"],
-    [STATUS_FLAG.bad_offset, "the last request asked for a byte past the end of the log"],
-    [STATUS_FLAG.record_too_big, "a stored record is too big for one chunk"],
-  ];
-  const STATUS_SENDING = STATUS_FLAG.sending;
-  // A send the board refused. Not a stall: the page does not ask again.
-  const STATUS_FAILED = STATUS_FLAG.refused | STATUS_FLAG.id_mismatch | STATUS_FLAG.bad_offset | STATUS_FLAG.record_too_big;
-  function statusReasons(flags) {
-    return STATUS_REASON.filter(function (r) { return flags & r[0]; }).map(function (r) { return r[1]; });
+  // The last send's refusals as the reasons the page shows (proto/trk_ble_status.yaml send). A refused send is not a
+  // stall: the page does not ask again. The other values are how a send stands, not reasons, so they have no text here.
+  const SEND_REFUSAL = {};
+  SEND_REFUSAL[SEND.refused] = "download refused: the Tracker sends logs only in Safe or in Retrieval, and only in a format it reads";
+  SEND_REFUSAL[SEND.cant_read] = "the Tracker can't read this log from there: it isn't listed, the byte is past its end, " +
+    "or a record is damaged; the Tracker's text log says which";
+  function statusReasons(send) {
+    return SEND_REFUSAL[send] ? [SEND_REFUSAL[send]] : [];
   }
 
   // The Tracker's room facts as lines (proto/trk_ble_status.yaml room, free_kib and need_kib; storage.md, Room and the
@@ -347,7 +344,7 @@
     this.hooks = hooks;
     this.dev = null;
     this.chr = null; // { status, commands, data, unlock, profile, textlog, verdict }
-    this.watched = null;
+    this.listened = new WeakSet(); // the devices and characteristics open has put its listener on
     this.writing = Promise.resolve();
     this.pending = {}; // id -> when a read or write that has not answered was asked
     this.asks = 0;
@@ -435,24 +432,28 @@
       textlog: await maybe(TEXTLOG),
       verdict: await maybe(VERDICT),
     };
-    chr.status.addEventListener("characteristicvaluechanged", function (ev) { h.onStatus(parseStatus(ev.target.value), false); });
-    chr.data.addEventListener("characteristicvaluechanged", function (ev) { h.onChunk(parseChunk(ev.target.value)); });
+    // A device, and its characteristics, can outlive an open, so each gets its listener once: two would handle each
+    // notify twice.
+    const listen = function (on, type, fn) {
+      if (self.listened.has(on)) return;
+      self.listened.add(on);
+      on.addEventListener(type, fn);
+    };
+    listen(chr.status, "characteristicvaluechanged", function (ev) { h.onStatus(parseStatus(ev.target.value), false); });
+    listen(chr.data, "characteristicvaluechanged", function (ev) { h.onChunk(parseChunk(ev.target.value)); });
     await this.track(chr.status.startNotifications());
     await this.track(chr.data.startNotifications());
     if (chr.verdict && h.onVerdict) {
       // Only a notify is an answer: a read at connect is an old one, so it is not taken.
-      chr.verdict.addEventListener("characteristicvaluechanged", function (ev) { h.onVerdict(parseVerdict(ev.target.value)); });
+      listen(chr.verdict, "characteristicvaluechanged", function (ev) { h.onVerdict(parseVerdict(ev.target.value)); });
       await this.track(chr.verdict.startNotifications());
     }
-    if (this.watched !== dev) {
-      this.watched = dev;
-      dev.addEventListener("gattserverdisconnected", function () {
-        self.chr = null;
-        self.pending = {};
-        self.failedAt = 0;
-        h.onState(false, "Tracker disconnected", "idle");
-      });
-    }
+    listen(dev, "gattserverdisconnected", function () {
+      self.chr = null;
+      self.pending = {};
+      self.failedAt = 0;
+      h.onState(false, "Tracker disconnected", "idle");
+    });
     this.dev = dev;
     this.chr = chr;
     h.onStatus(parseStatus(await this.track(chr.status.readValue())), true);
@@ -480,12 +481,13 @@
       self.hooks.onStatus(parseStatus(v), true);
     }, function () { self.failedAt = self.failedAt || Date.now(); });
   };
-  // One write on the commands characteristic (flags: a delete's uncopied_ok). Resolves "" when written, else the reason.
-  Tracker.prototype.command = function (op, logId, offset, flags) {
+  // One write on the commands characteristic (flags: a delete's uncopied_ok; ask: a send's). Resolves "" when written,
+  // else the reason.
+  Tracker.prototype.command = function (op, logId, offset, flags, ask) {
     if (!this.connected()) return Promise.resolve("not connected to the Tracker");
     const self = this;
     const ch = this.chr.commands;
-    const bytes = encodeCommand(op, logId, offset, flags);
+    const bytes = encodeCommand(op, logId, offset, flags, ask);
     const done = this.writing.then(function () {
       return self.track(ch.writeValueWithResponse ? ch.writeValueWithResponse(bytes) : ch.writeValue(bytes));
     }).then(function () { return ""; }, function (e) { return String(e.message || e); });
@@ -860,7 +862,13 @@
     this.saved = {}; // log id -> bytes saved to the phone
     this.asked = 0; // the log a send runs for, until the copy has the last mark, it is stopped or refused, or a send brings nothing
     this.askedFrom = 0; // the copy's offset when that send was asked
-    this.boardSending = false; // the status has reported SENDING since this ask
+    // The running send's ask number, 1 to 255, which the status echoes with how it ends. It starts at random, so two
+    // phones' asks rarely share a number and a dropped ask shows another phone's send.
+    this.askNo = Math.floor(Math.random() * 255);
+    // The ask before it. A re-ask comes at most once per good byte (retried), after chunks of the send it replaces, so
+    // only that one send can still show running: any other running ask is another phone's.
+    this.askBefore = 0;
+    this.retried = -1; // the byte a bad chunk last asked again from
     this.note = "";
     this.err = "";
     this.requested = null; // {op, logId}: the mark copied or delete sent and not yet answered
@@ -881,7 +889,6 @@
       this.listed = false;
       this.overCable = false;
       this.asked = 0;
-      this.boardSending = false;
       this.requested = null;
       this.textlog = null;
       this.textDraft = {};
@@ -980,21 +987,25 @@
       const r = self.copies[l.logId];
       if (r) r.sizeBytes = l.sizeBytes;
     });
-    const sendingNow = (st.flags & STATUS_SENDING) !== 0;
-    if (st.flags & STATUS_FAILED) {
+    // Only the status that names this ask ends it: one from before the Tracker judged the ask names an earlier one
+    // (#760), and a send that starts and ends in one pass still names it (channels.md, Log download; #1168).
+    if (!this.asked) return null;
+    // Another phone's send was running when this ask reached the Tracker, which drops it (#1514). A second phone whose
+    // ask happens to match this page's ask before (1 in 255) is missed, and accepted.
+    if (st.send === SEND.sending && st.ask !== this.askNo && st.ask !== this.askBefore) {
       this.asked = 0;
-      this.boardSending = false;
+      this.say("another download is running");
       return null;
     }
-    if (sendingNow) {
-      if (this.asked) this.boardSending = true;
+    // A status from before the Tracker judged this ask, or this ask's send still running.
+    if (st.ask !== this.askNo || st.send === SEND.sending) return null;
+    if (SEND_REFUSAL[st.send]) {
+      this.asked = 0;
       return null;
     }
-    // A status from before the send starts has SENDING off. It must not end the ask (#760).
-    if (!this.asked || !this.boardSending) return null;
-    // The send ended before the last mark (a dropped notify, a read that timed out). Ask again only when it brought
-    // something: a send that brings nothing would bring nothing again, so it stops and says so (#1156).
-    this.boardSending = false;
+    // The send ended before the last mark (a dropped notify, a read that timed out), or had nothing to send. Ask again
+    // only when it brought something: a send that brings nothing would bring nothing again, so it stops and says so
+    // (#1156).
     const r = this.copies[this.asked];
     if (r.offset > this.askedFrom) {
       this.say("the Tracker stopped at byte " + r.offset + " of about " + r.sizeBytes + ", asking again from there");
@@ -1013,8 +1024,11 @@
     r.whole = false;
     this.asked = r.logId;
     this.askedFrom = r.offset;
-    this.boardSending = false;
-    return { op: OP.send, logId: r.logId, offset: r.offset };
+    // A new number, never 0 and never the one the Tracker last named, so no status before this ask's can end it.
+    const last = this.status ? this.status.ask : 0;
+    this.askBefore = this.askNo;
+    do this.askNo = this.askNo % 255 + 1; while (this.askNo === last);
+    return { op: OP.send, logId: r.logId, offset: r.offset, ask: this.askNo };
   };
   // Send log X from byte N: from the start, or from where the page's copy stopped (resume after a drop).
   // Returns the command to write, or null. A log in another or unknown format isn't read here.
@@ -1022,13 +1036,14 @@
     const l = this.entry(logId);
     if (!l || l.format !== "this") return null;
     // Another phone's send is already running: this page does not start a second one (#1514).
-    if (this.status && (this.status.flags & STATUS_SENDING) && !this.asked) {
+    if (this.status && this.status.send === SEND.sending && !this.asked) {
       this.say("another download is running");
       return null;
     }
     let r = this.copies[logId];
     if (!r) r = this.copies[logId] = new Receiver(logId, l.sizeBytes);
     this.note = "";
+    this.retried = -1;
     return this.ask(r);
   };
   // Ask for the page of the list that starts from logs past the newest; the status that follows lists it.
@@ -1037,14 +1052,12 @@
   };
   Session.prototype.stop = function () {
     this.asked = 0;
-    this.boardSending = false;
     return { op: OP.stop, logId: 0, offset: 0 };
   };
   // An automatic re-ask (after a mid-copy status stop, or a bad chunk) whose write dies: the page
   // is no longer downloading. Keep the copy so Resume can continue from the last good byte.
   Session.prototype.reaskFailed = function (err) {
     this.asked = 0;
-    this.boardSending = false;
     this.say("the download stopped" + (err ? ": " + err : ""));
   };
   // A commands write that died. A SEND (user-tapped Download/Resume, or an automatic re-ask)
@@ -1075,11 +1088,13 @@
       this.note = "";
       if (r.done) {
         this.asked = 0;
-        this.boardSending = false;
         return this.markCopied(r.logId);
       }
       return null;
     }
+    // Once per good byte: the replaced send's later chunks fail the same way, and asking for each would end this ask.
+    if (this.retried === r.offset) return null;
+    this.retried = r.offset;
     this.say((chunk.err ? "dropped a chunk: " + chunk.err : "chunk " + got.reason) + " at byte " + r.offset + ", asking again from there");
     return this.ask(r);
   };
@@ -1302,7 +1317,7 @@
     let out = '<div class="card">' + roomLines(st).map(function (x) {
       return '<div class="row"><span class="k">' + esc(x.k) + '</span><span class="v' + (x.kind ? " v-" + x.kind : "") + '">' + esc(x.text) + "</span></div>";
     }).join("") + "</div>";
-    out += statusReasons(st.flags).map(function (t) { return '<p class="note bad">' + esc(t) + "</p>"; }).join("");
+    out += statusReasons(st.send).map(function (t) { return '<p class="note bad">' + esc(t) + "</p>"; }).join("");
     const tail = (this.note ? '<p class="note">' + esc(this.note) + "</p>" : "") + (this.err ? '<p class="note bad">' + esc(this.err) + "</p>" : "") +
       this.textlogHtml();
     if (!this.listed) return out + '<p class="note">Asked the Tracker for its logs: no answer yet.</p>' + tail;
@@ -1389,7 +1404,7 @@
     };
     const run = function (cmd) {
       if (!cmd) return;
-      tracker.command(cmd.op, cmd.logId, cmd.offset, cmd.flags).then(function (err) {
+      tracker.command(cmd.op, cmd.logId, cmd.offset, cmd.flags, cmd.ask).then(function (err) {
         if (err) session.commandFailed(cmd, err);
         draw();
       });
@@ -1424,7 +1439,8 @@
         if (more.onTracker) more.onTracker(session);
         if (onLink) onLink(up);
         draw();
-        if (!up && hold && beenUp && tracker.dev && !tracker.dev.cable) redial();
+        // Only a drop (idle) redials: the "connecting" of a Connect tap is not one, so it does not open a second time.
+        if (!up && link === "idle" && hold && beenUp && tracker.dev && !tracker.dev.cable) redial();
       },
       onVerdict: function (v) { session.onVerdict(v); draw(); },
       onTextlog: function (p) { session.onTextlog(p); draw(); },

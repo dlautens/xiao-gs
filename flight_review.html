@@ -93,6 +93,7 @@
   <header class="pin gutter">
     <div class="eyebrow"><span>Flight review</span><a href="index.html">Control page</a></div>
     <div class="word" id="fr-apogee">No log open</div>
+    <div class="sub" id="fr-gps-apogee" hidden></div>
     <div class="sub" id="fr-when">Open a saved log to see the flight.</div>
     <div class="logname" id="fr-name"></div>
   </header>
@@ -158,6 +159,12 @@
       <h2>What happened</h2>
       <div class="card" id="fr-timeline"></div>
 
+      <div id="fr-retrieval" hidden>
+        <h2>Retrieval</h2>
+        <p class="note">GPS height above the pad, where a 3D fix exists.</p>
+        <div class="card" id="fr-retrieval-gps"></div>
+      </div>
+
       <div id="fr-shareout" class="stack" hidden>
         <h2>Picture to share</h2>
         <img id="fr-shareimg" alt="Summary picture of this flight">
@@ -191,9 +198,9 @@
 
   <!-- Generated codec (proto/gen/htg4_msg.js) and the log reader, served beside this page.
        Nothing is drawn until a log is opened. -->
-  <script src="htg4_msg.js?v=36e82ebbd"></script>
-  <script src="flight_log.js?v=36e82ebbd"></script>
-  <script src="flight_review.js?v=36e82ebbd"></script>
+  <script src="htg4_msg.js?v=7fe3cf98"></script>
+  <script src="flight_log.js?v=7fe3cf98"></script>
+  <script src="flight_review.js?v=7fe3cf98"></script>
   <script>
     FlightReview.watchFile();
     FlightReview.openFromAddress();
