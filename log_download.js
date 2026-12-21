@@ -67,6 +67,14 @@
   const LOG_FLAG = bitsOf(C.fieldOf("trk_ble_status", "log_flags"));
   const ROOM = bitsOf(C.fieldOf("trk_ble_status", "room"));
   const LIST_MAX = C.fieldOf("trk_ble_status", "log_id").count;
+  // The text-log budget is bytes on the wire and KB on the page: 1 KB = 1000 bytes, so every whole byte count shows
+  // exactly with at most three decimals. A typed KB value goes to the nearest byte; null when it isn't a number the
+  // wire's u32 holds.
+  function kbOf(bytes) { return String(bytes / 1000); }
+  function bytesOfKb(text) {
+    const n = String(text).trim() === "" ? NaN : Math.round(Number(text) * 1000);
+    return Number.isFinite(n) && n >= 0 && n <= 0xffffffff ? n : null;
+  }
   // The text logger's level names by value (proto/trk_ble_textlog.yaml).
   const TEXTLOG_LEVELS = (function () {
     const e = C.enumOf(C.fieldOf("trk_ble_textlog", "level"));
@@ -905,25 +913,24 @@
     const d = this.textDraft[path] || (this.textDraft[path] = {});
     d[field] = value;
   };
-  // What a path's controls show: the draft over the Tracker's setting.
+  // What a path's controls show: the draft over the Tracker's setting, the budget in KB.
   Session.prototype.textlogShown = function (path) {
     const have = this.textlog && !this.textlog.err ? this.textlog.paths[path] : null;
     const d = this.textDraft[path] || {};
     return {
       enabled: d.enabled !== undefined ? d.enabled : have ? have.enabled : false,
       level: d.level !== undefined ? d.level : have ? have.level : 0,
-      rate: d.rate !== undefined ? d.rate : have ? have.rate : 0,
-      burst: d.burst !== undefined ? d.burst : have ? have.burst : 0,
+      rate: d.rate !== undefined ? d.rate : kbOf(have ? have.rate : 0),
+      burst: d.burst !== undefined ? d.burst : kbOf(have ? have.burst : 0),
     };
   };
-  // Set on one path: the write to send, or null (and a note) when a number is not a whole byte count.
+  // Set on one path: the write to send, or null (and a note) when a budget is not a number of KB the wire holds.
   Session.prototype.textlogSet = function (path) {
     const v = this.textlogShown(path);
-    const rate = Number(v.rate);
-    const burst = Number(v.burst);
-    const whole = function (n) { return Number.isInteger(n) && n >= 0 && n <= 0xffffffff; };
-    if (!(path >= 0 && path < TEXTLOG_PATHS.length) || !whole(rate) || !whole(burst)) {
-      this.textNote = "Byte budget: whole numbers of bytes, per second and for a burst.";
+    const rate = bytesOfKb(v.rate);
+    const burst = bytesOfKb(v.burst);
+    if (!(path >= 0 && path < TEXTLOG_PATHS.length) || rate === null || burst === null) {
+      this.textNote = "Budget: a number of KB (1 KB = 1000 bytes), per second and for a burst.";
       return null;
     }
     this.writeId = (this.writeId + 1) >>> 0 || 1;
@@ -1290,12 +1297,12 @@
         return '<option value="' + n + '"' + (Number(v.level) === n ? " selected" : "") + ">" + name + "</option>";
       }).join("");
       out += '<div class="row"><span class="k">' + esc(TEXTLOG_PATHS[i]) + '</span><span class="v">' +
-        (t.paths[i].enabled ? "on" : "off") + ", " + TEXTLOG_LEVELS[t.paths[i].level] + ", " + t.paths[i].rate + " B/s, burst " +
-        t.paths[i].burst + " B</span></div>" +
+        (t.paths[i].enabled ? "on" : "off") + ", " + TEXTLOG_LEVELS[t.paths[i].level] + ", " + kbOf(t.paths[i].rate) + " KB/s, burst " +
+        kbOf(t.paths[i].burst) + " KB</span></div>" +
         '<div class="btns"><label><input type="checkbox" data-tl="enabled"' + id + (v.enabled ? " checked" : "") + "> on</label>" +
         '<label>level <select data-tl="level"' + id + ">" + levels + "</select></label>" +
-        '<label>B/s <input type="number" min="0" step="1" inputmode="numeric" data-tl="rate"' + id + ' value="' + esc(v.rate) + '"></label>' +
-        '<label>burst B <input type="number" min="0" step="1" inputmode="numeric" data-tl="burst"' + id + ' value="' + esc(v.burst) + '"></label>' +
+        '<label>KB/s <input type="number" min="0" step="any" inputmode="decimal" data-tl="rate"' + id + ' value="' + esc(v.rate) + '"></label>' +
+        '<label>burst KB <input type="number" min="0" step="any" inputmode="decimal" data-tl="burst"' + id + ' value="' + esc(v.burst) + '"></label>' +
         '<button type="button" data-tl="set"' + id + ">Set</button></div>";
     }
     out += "</div>";

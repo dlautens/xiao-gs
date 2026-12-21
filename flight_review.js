@@ -366,7 +366,7 @@
     text: "text lines", guide: "Guide", state: "state records" };
   const RECORD_NAMES = { gps_pvt: "GPS fixes", trk_baro: "Barometer samples",
     trk_nav: "Navigation results", reported_state: "Flight state", trk_event: "Flight events",
-    valid_command: "Commands", trk_command_outcome: "Command answers", command_state: "Command counter", text_line: "Text lines",
+    valid_command: "Commands", trk_command_outcome: "Command answers", text_line: "Text lines",
     time_model: "Time model updates", marker: "Marks", trk_restart: "Restart records", trk_decision: "Flight decisions",
     logger_health: "Logger health", log_density: "Logging density", retrieval_profile: "Retrieval profile",
     flight_header: "Log header", log_name: "Log name", gps_week: "GPS week", gps_health: "GPS health", baro_health: "Barometer health",

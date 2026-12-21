@@ -627,7 +627,7 @@ const TABLE = {
    }
   }
  },
- "fingerprint": 1018829083,
+ "fingerprint": 1727115224,
  "frame": [
   {
    "bytes": {
@@ -5211,7 +5211,7 @@ const TABLE = {
    {
     "fields": [
      {
-      "const": 1018829083,
+      "const": 1727115224,
       "count": 1,
       "fingerprint": true,
       "name": "fingerprint",
@@ -5253,91 +5253,21 @@ const TABLE = {
      },
      {
       "count": 1,
-      "name": "next",
-      "offset": 42,
-      "type": "u16",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "name": "last",
-      "offset": 44,
-      "type": "u16",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "enum": {
-       "accepted": 1,
-       "carry": 2
-      },
-      "name": "kind",
-      "offset": 46,
-      "type": "u8",
-      "unit": "1"
-     },
-     {
-      "bits": {
-       "have_last": 0
-      },
-      "count": 1,
-      "name": "flags",
-      "offset": 47,
-      "type": "u8",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "name": "cmd",
-      "offset": 48,
-      "type": "u8",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "name": "pad0",
-      "offset": 49,
-      "type": "u8",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "name": "code",
-      "offset": 50,
-      "type": "u16",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "name": "pad1",
-      "offset": 52,
-      "type": "u8",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "name": "pad2",
-      "offset": 53,
-      "type": "u8",
-      "unit": "1"
-     },
-     {
-      "count": 1,
       "name": "log_format",
-      "offset": 54,
+      "offset": 42,
       "type": "u8",
       "unit": "1"
      },
      {
       "count": 1,
       "name": "boot_verdict",
-      "offset": 55,
+      "offset": 43,
       "type": "u8",
       "unit": "1"
      }
     ],
     "name": "flight_header",
-    "size": 56,
+    "size": 44,
     "type": 2
    },
    {
@@ -5500,83 +5430,6 @@ const TABLE = {
     "name": "ematch_test",
     "size": 4,
     "type": 12
-   },
-   {
-    "fields": [
-     {
-      "count": 1,
-      "name": "next",
-      "offset": 0,
-      "type": "u16",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "name": "last",
-      "offset": 2,
-      "type": "u16",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "enum": {
-       "accepted": 1,
-       "carry": 2
-      },
-      "name": "kind",
-      "offset": 4,
-      "type": "u8",
-      "unit": "1"
-     },
-     {
-      "bits": {
-       "have_last": 0
-      },
-      "count": 1,
-      "name": "flags",
-      "offset": 5,
-      "type": "u8",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "name": "cmd",
-      "offset": 6,
-      "type": "u8",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "name": "pad0",
-      "offset": 7,
-      "type": "u8",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "name": "code",
-      "offset": 8,
-      "type": "u16",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "name": "pad1",
-      "offset": 10,
-      "type": "u8",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "name": "pad2",
-      "offset": 11,
-      "type": "u8",
-      "unit": "1"
-     }
-    ],
-    "name": "command_state",
-    "size": 12,
-    "type": 14
    },
    {
     "fields": [
@@ -5806,7 +5659,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 6427,
+     "const": 45016,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6106,7 +5959,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 6427,
+     "const": 45016,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6203,7 +6056,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1018829083,
+     "const": 1727115224,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6806,7 +6659,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1018829083,
+     "const": 1727115224,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -7153,7 +7006,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1018829083,
+     "const": 1727115224,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -7563,7 +7416,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1018829083,
+     "const": 1727115224,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
