@@ -640,7 +640,13 @@
     if (f.op === USB_OP.notify) {
       if (f.channel === USB_CH.status && this.entered) { const e = this.entered; this.entered = null; e(); }
       const c = this.chars[f.channel];
-      if (c) { c.value = dv; c.listeners.forEach(function (fn) { fn({ target: c }); }); }
+      // Each listener as a browser runs an event's: one that throws is reported, and the frames after it still come.
+      if (c) {
+        c.value = dv;
+        c.listeners.forEach(function (fn) {
+          try { fn({ target: c }); } catch (e) { (globalThis.reportError || console.error)(e); }
+        });
+      }
       return;
     }
     const w = this.waiting[f.seq];
@@ -671,13 +677,12 @@
   CableDevice.prototype.pump = async function () {
     const r = this.port.readable.getReader();
     this.rd = r;
-    try {
-      for (;;) {
-        const got = await r.read();
-        if (got.done) break;
-        this.reader.push(got.value).forEach(this.take.bind(this));
-      }
-    } catch (e) { /* the cable was pulled */ }
+    for (;;) {
+      let got;
+      try { got = await r.read(); } catch (e) { break; } // the cable was pulled
+      if (got.done) break;
+      this.reader.push(got.value).forEach(this.take.bind(this));
+    }
     this.stop(false);
   };
   // Leave the mode (exit, when asked and still up) and close the port; the page sees the link drop.
@@ -800,7 +805,19 @@
   // model. M: the generated codec (proto/gen/htg4_msg.js), the browser's HTG4Msg by default.
   function startInLog(bytes, M) {
     if (!bytes || bytes.length === 0) return null;
-    return startOf(codec(M).decodeLog(bytes).records);
+    return startOf(readCopy(bytes, M).records);
+  }
+  // The records of the page's copy of a log, and other: the fingerprint it was written under when that is another
+  // protocol's, else null. The page reads none of such a log's records, but it still sends and saves; the page for
+  // its fingerprint reads it (storage.md, Formats; WEB.md, Where it's served; #1707).
+  function readCopy(bytes, M) {
+    if (!bytes || bytes.length === 0) return { records: [], other: null };
+    try {
+      return { records: codec(M).decodeLog(bytes).records, other: null };
+    } catch (e) {
+      if (e.fingerprint === undefined) throw e;
+      return { records: [], other: e.fingerprint >>> 0 };
+    }
   }
   function startOf(records) {
     let start = null;
@@ -824,7 +841,7 @@
   // A copy with no start keeps the name the board wrote when the log opened (boot-NNNNNN-<board>), and
   // without that the log id. M: the generated codec, the browser's HTG4Msg by default.
   function fileName(logId, bytes, M) {
-    const records = bytes && bytes.length ? codec(M).decodeLog(bytes).records : [];
+    const records = readCopy(bytes, M).records;
     const named = nameOf(records);
     const us = startOf(records);
     const board = /^boot-\d+-(.+?)(-\d+)?$/.exec(named);
@@ -1156,8 +1173,8 @@
     if (!r || r.offset === 0) return null;
     const seen = this.starts[logId];
     if (seen && seen.offset === r.offset) return seen;
-    const records = codec(this.msg).decodeLog(r.bytes()).records;
-    return (this.starts[logId] = { offset: r.offset, us: startOf(records), leap: FL.leapS(records) });
+    const read = readCopy(r.bytes(), this.msg);
+    return (this.starts[logId] = { offset: r.offset, us: startOf(read.records), leap: FL.leapS(read.records), other: read.other });
   };
   // A log's start: GPS time shown in the phone's local time once the rocket had a fix, otherwise time
   // since boot. Storage gives no start for a log that resumed after a reboot; the page reads it from
@@ -1167,6 +1184,9 @@
     let gps = l.gpsTime;
     // The copy is read for the start when the list has none, and for its leap seconds once it is whole.
     const copy = us === 0n || this.checked(l.logId) ? this.copyTime(l.logId) : null;
+    if (copy && copy.other !== null) {
+      return "the copy is from protocol " + copy.other.toString(16).padStart(8, "0") + ": View flight links the page that reads it";
+    }
     if (us === 0n) {
       us = copy && copy.us;
       if (us === null) return this.checked(l.logId) ? "start time not in the log: no GPS time before the reboot" : "start time after download";
