@@ -579,7 +579,7 @@ const TABLE = {
    }
   },
   "retrieval_step": {
-   "doc": "How far retrieval has got (docs/design/board/tracker/flight.md): latched after landing, a Find received, Bluetooth on. The one list for reported_state, the restart record and the packet's flags.",
+   "doc": "How far retrieval has got, for a board whose design uses it (the Guide's, #609): latched after landing, a Find received, Bluetooth on. The Tracker writes none: its Retrieval state is the one source (docs/design/board/tracker/flight.md, Restart).",
    "type": "u8",
    "values": {
     "ble_on": 3,
@@ -637,7 +637,7 @@ const TABLE = {
    }
   }
  },
- "fingerprint": 4091020077,
+ "fingerprint": 183290890,
  "frame": [
   {
    "bytes": {
@@ -1523,37 +1523,14 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "count": 1,
-     "name": "expected_flight_s",
-     "offset": 4,
-     "type": "u16",
-     "unit": "s"
-    },
-    {
-     "count": 1,
-     "enum_ref": "profile_guide",
-     "name": "guide",
-     "offset": 6,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 1,
-     "name": "start_preset",
-     "offset": 7,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
      "bits": {
       "default_in_use": 0,
       "judged": 2,
-      "launch": 1,
-      "raw_accel_log": 3
+      "launch": 1
      },
      "count": 1,
      "name": "flags",
-     "offset": 8,
+     "offset": 4,
      "type": "u8",
      "unit": "1"
     },
@@ -1561,77 +1538,21 @@ const TABLE = {
      "count": 1,
      "enum_ref": "profile_write_result",
      "name": "write_result",
-     "offset": 9,
+     "offset": 5,
      "type": "u8",
      "unit": "1"
     },
     {
-     "count": 1,
-     "name": "presets",
-     "offset": 10,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 1,
+     "count": 2,
      "name": "pad0",
-     "offset": 11,
+     "offset": 6,
      "type": "u8",
      "unit": "1"
     },
     {
-     "count": 30,
-     "name": "name",
-     "offset": 12,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 1,
-     "name": "boost_s",
-     "offset": 42,
-     "type": "u16",
-     "unit": "s"
-    },
-    {
-     "count": 4,
-     "name": "preset_fast_s",
-     "offset": 44,
-     "type": "u32",
-     "unit": "s"
-    },
-    {
-     "count": 4,
-     "name": "preset_window_s",
-     "offset": 60,
-     "type": "u16",
-     "unit": "s"
-    },
-    {
-     "count": 4,
-     "name": "preset_first_s",
-     "offset": 68,
-     "type": "u16",
-     "unit": "s"
-    },
-    {
-     "count": 4,
-     "name": "preset_cap_s",
-     "offset": 76,
-     "type": "u16",
-     "unit": "s"
-    },
-    {
-     "count": 4,
-     "name": "preset_growth",
-     "offset": 84,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 48,
-     "name": "preset_name",
-     "offset": 88,
+     "count": 136,
+     "name": "record",
+     "offset": 8,
      "type": "u8",
      "unit": "1"
     }
@@ -1639,7 +1560,7 @@ const TABLE = {
    "id": 1080,
    "kind": "bus",
    "name": "flight_profile",
-   "size": 136
+   "size": 144
   },
   {
    "fields": [
@@ -3793,7 +3714,6 @@ const TABLE = {
      "bits": {
       "armed": 0,
       "ready_to_arm": 3,
-      "retrieval_latch": 2,
       "warm_restart": 4
      },
      "count": 1,
@@ -3812,28 +3732,20 @@ const TABLE = {
     },
     {
      "count": 1,
-     "enum_ref": "retrieval_step",
-     "name": "retrieval_step",
-     "offset": 19,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 1,
      "enum": {
       "healthy": 1,
       "lost": 2,
       "not_installed": 0
      },
      "name": "guide",
-     "offset": 20,
+     "offset": 19,
      "type": "u8",
      "unit": "1"
     },
     {
-     "count": 3,
+     "count": 4,
      "name": "pad0",
-     "offset": 21,
+     "offset": 20,
      "type": "u8",
      "unit": "1"
     }
@@ -5221,7 +5133,7 @@ const TABLE = {
    {
     "fields": [
      {
-      "const": 4091020077,
+      "const": 183290890,
       "count": 1,
       "fingerprint": true,
       "name": "fingerprint",
@@ -5669,7 +5581,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 813,
+     "const": 52234,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -5712,21 +5624,12 @@ const TABLE = {
       "guide_installed": 7,
       "guide_stale": 0,
       "ready_to_arm": 14,
-      "retrieval_latch": 9,
       "sim": 6,
       "warm_restart": 4
      },
      "count": 1,
      "name": "flags",
      "offset": 6,
-     "parts": {
-      "retrieval_step": {
-       "count": 1,
-       "enum_ref": "retrieval_step",
-       "lsb": 11,
-       "width": 3
-      }
-     },
      "type": "u16",
      "unit": "1"
     },
@@ -5988,7 +5891,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 813,
+     "const": 52234,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6085,7 +5988,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 4091020077,
+     "const": 183290890,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6688,7 +6591,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 4091020077,
+     "const": 183290890,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -7035,7 +6938,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 4091020077,
+     "const": 183290890,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -7445,7 +7348,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 4091020077,
+     "const": 183290890,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",

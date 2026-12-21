@@ -422,8 +422,6 @@
     descent: { word: "DESCENT", sub: "in flight", tone: "flight", text: "descent" },
     retrieval: { word: "RETRIEVAL", sub: "landed, waiting to be found", tone: "landed", text: "retrieval" },
   };
-  // The page's words for the retrieval step and the continuity classes (the packet's packed parts, by enum name).
-  const RETRIEVAL_STEP = { none: "none", latched: "latched", find_received: "find received", ble_on: "Bluetooth on" };
   // Display wording for the event codes (the generated event_code enum). A code this page does not know
   // is shown by its number; none shows no row.
   const EVENT = { launch: "Launch", apogee: "Apogee", landing: "Landing", burnout: "Burnout" };
@@ -1187,7 +1185,6 @@
         (w.more ? '<p class="note">The rocket lists more items than this packet shows.</p>' : "");
       return old + this.fold("rocket", "2. Rocket",
         row("State", st.text) +
-        row("Retrieval latch", p ? (fl.retrieval_latch ? "ON" : "off") : "unknown", fl.retrieval_latch ? "warn" : "") +
         row("Sim mode", p ? (fl.sim ? "ON" : "off") : "unknown", fl.sim ? "warn" : "") + this.padFixRows(p, fl) + this.profileRows()) +
         this.fold("hard", "3. Hard stops", hard, { bare: true, count: count(w.hard), tone: "stop" }) +
         this.fold("warn", "4. Warnings", warn, { bare: true, count: count(w.warn), tone: "warn" }) +
@@ -1279,7 +1276,7 @@
         const bleOn = this.trkStatus.radio !== 0;
         const retrieval = this.fold("retrieval", "Retrieval", row("Rocket Bluetooth", bleOn ? "ON" : "off"));
         return this.fold("flight", "Flight", row("State", st.text)) + retrieval +
-          this.findHtml(st, { retrieval_latch: st.state === "retrieval", ble_on: bleOn }) + this.profileHtml(st);
+          this.findHtml(st) + this.profileHtml(st);
       }
       return this.fold("flight", "Flight", row("Rocket", "no packet yet"));
     }
@@ -1292,9 +1289,6 @@
     const healthText = h.noData ? "no data" : h.items.length ? h.items.map(function (x) { return x.name + (x.cls === "ack" && x.acked ? " (acked)" : ""); }).join(", ") +
       (h.more ? ", and more items than this packet shows" : "") : "none";
     const M = this.Msg;
-    const stepPart = this.field("flags").parts.retrieval_step;
-    const stepCode = M.partValue(stepPart, p.flags);
-    const step = RETRIEVAL_STEP[M.enumName(stepPart, stepCode)] || "step " + stepCode;
     const ch = this.field("pyro_cont").parts.ch;
     const cont = Array.from({ length: ch.count }, function (x, i) {
       const code = M.partValue(ch, p.pyro_cont, i);
@@ -1321,8 +1315,7 @@
       this.fold("position", "Position", pin + row("GPS", this.gpsText(), fl.gps_valid ? "ok" : "warn")) +
       this.fold("retrieval", "Retrieval",
         (inUse ? preset : "") +
-        row("Retrieval latch", fl.retrieval_latch ? "ON" : "off") + row("Step", step) +
-        row("Rocket Bluetooth", fl.ble_on ? "ON" : "off")) + this.findHtml(st, fl) + this.profileHtml(st) +
+        row("Rocket Bluetooth", fl.ble_on ? "ON" : "off")) + this.findHtml(st) + this.profileHtml(st) +
       this.fold("health", "Health",
         row("Health items", healthText, h.noData ? "" : worst) +
         this.battRow() +
@@ -1334,8 +1327,8 @@
   };
   // Find: two commands, one button each, each with its own answer (lora.md, Find). Shown in retrieval,
   // where the rocket takes them. Beep stays on a rocket with no beeper; the rocket answers "no beeper".
-  Viewer.prototype.findHtml = function (st, fl) {
-    if (st.state !== "retrieval" && !fl.retrieval_latch) return "";
+  Viewer.prototype.findHtml = function (st) {
+    if (st.state !== "retrieval") return "";
     return card("Find", "") +
       '<button type="button" class="big" data-press="find-ble">Turn on rocket Bluetooth</button>' +
       '<p class="note">Then connect the Tracker within a minute. Its Bluetooth goes off again when idle; tap again to restart it.</p>' +
