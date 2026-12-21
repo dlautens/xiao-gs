@@ -18,7 +18,7 @@
     return leap;
   }
   const COMMAND_NAMES = { arm: "Arm", disarm: "Disarm", unlock: "Rocket found, unlock", ack_warning: "Ack warning",
-    sim_on: "Sim on", sim_off: "Sim off", sim_boost: "Sim launch", find_ble: "Turn on rocket Bluetooth", find_beeper: "Beep",
+    find_ble: "Turn on rocket Bluetooth", find_beeper: "Beep",
     retrieval_profile: "Retrieval profile", keepalive: "Keepalive" };
 
   function median(a) {

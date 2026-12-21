@@ -52,18 +52,16 @@ const TABLE = {
    }
   },
   "cmd_result": {
-   "doc": "A command's outcome, from an actor's outcome topic or lora's own refusal (wrong_path, replay, busy, not_applied): the packet's cmd_result, and the Tracker's answer to the unlock on Bluetooth and USB (proto/trk_ble_unlock.yaml). none is no outcome yet. no_beeper is a beeper Find refused because no Guide is installed; the page shows 'no beeper on this rocket'. not_applied is 'not applied, tap again'. wrong_path is a command not valid on the path it arrived on. unknown_option is a Bluetooth or USB unlock write that isn't the unlock: ble or usb answers it and flight gets nothing; the page shows 'this Tracker doesn't know that option'. no_sim is a sim command on a build with no on-board sim yet (#653): lora answers it itself so the hold ends at once; the page shows 'sim isn't in this build'. worked_not_logged is a Disarm, Unlock or retrieval-profile change that took effect through the reset copies while the log couldn't take its record (the log full); the page shows 'done, not logged' (docs/design/board/tracker/storage.md, Restart).",
+   "doc": "A command's outcome, from an actor's outcome topic or lora's own refusal (wrong_path, replay, busy, not_applied): the packet's cmd_result, and the Tracker's answer to the unlock on Bluetooth and USB (proto/trk_ble_unlock.yaml). none is no outcome yet. no_beeper is a beeper Find refused because no Guide is installed; the page shows 'no beeper on this rocket'. not_applied is 'not applied, tap again'. wrong_path is a command not valid on the path it arrived on. unknown_option is a Bluetooth or USB unlock write that isn't the unlock: ble or usb answers it and flight gets nothing; the page shows 'this Tracker doesn't know that option'. worked_not_logged is a Disarm, Unlock or retrieval-profile change that took effect through the reset copies while the log couldn't take its record (the log full); the page shows 'done, not logged' (docs/design/board/tracker/storage.md, Restart).",
    "type": "u8",
    "values": {
     "bad_signature": 4,
     "busy": 12,
     "no_beeper": 16,
-    "no_sim": 18,
     "nogo": 5,
     "none": 0,
     "not_applied": 13,
     "replay": 3,
-    "sim_rule": 7,
     "unknown_option": 17,
     "warn_not_acked": 6,
     "worked": 1,
@@ -511,27 +509,6 @@ const TABLE = {
      "on_usb": "refuses",
      "send": "retry"
     },
-    "sim_boost": {
-     "code": "zero",
-     "on_ble": "refuses",
-     "on_lora": "takes",
-     "on_usb": "refuses",
-     "send": "retry"
-    },
-    "sim_off": {
-     "code": "zero",
-     "on_ble": "refuses",
-     "on_lora": "takes",
-     "on_usb": "refuses",
-     "send": "retry"
-    },
-    "sim_on": {
-     "code": "zero",
-     "on_ble": "refuses",
-     "on_lora": "takes",
-     "on_usb": "refuses",
-     "send": "retry"
-    },
     "unlock": {
      "code": "zero",
      "on_ble": "takes",
@@ -549,9 +526,6 @@ const TABLE = {
     "find_ble": 14,
     "keepalive": 10,
     "retrieval_profile": 13,
-    "sim_boost": 6,
-    "sim_off": 5,
-    "sim_on": 4,
     "unlock": 12
    }
   },
@@ -647,7 +621,7 @@ const TABLE = {
    }
   }
  },
- "fingerprint": 3159808274,
+ "fingerprint": 392106135,
  "frame": [
   {
    "bytes": {
@@ -5216,7 +5190,7 @@ const TABLE = {
    {
     "fields": [
      {
-      "const": 3159808274,
+      "const": 392106135,
       "count": 1,
       "fingerprint": true,
       "name": "fingerprint",
@@ -5694,7 +5668,6 @@ const TABLE = {
    }
   ]
  },
- "msg_max": 256,
  "topic_ids": {
   "accel_health": 1083,
   "baro_health": 1050,
@@ -5811,7 +5784,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 55570,
+     "const": 4247,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6111,7 +6084,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 55570,
+     "const": 4247,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6193,7 +6166,6 @@ const TABLE = {
       "launch": 1,
       "profile": 6,
       "retrieval": 4,
-      "sim": 5,
       "state": 2
      },
      "name": "event",
@@ -6209,7 +6181,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 3159808274,
+     "const": 392106135,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6812,7 +6784,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 3159808274,
+     "const": 392106135,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -7145,7 +7117,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 3159808274,
+     "const": 392106135,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -7555,7 +7527,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 3159808274,
+     "const": 392106135,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -7776,8 +7748,11 @@ function decodeLog(bytes) {
     const head = decodeLayout(LOG_HEAD, buf.subarray(i, i + hs));
     const payload = buf.subarray(i + hs, end), found = logLayout(head.type);
     if (found.name === "flight_header" && payload.length >= 4 && view(payload).getUint32(0, true) !== TABLE.fingerprint) {
-      throw new DecodeError("log at " + i + " was written under protocol 0x" + view(payload).getUint32(0, true).toString(16) +
+      const other = view(payload).getUint32(0, true);
+      const err = new DecodeError("log at " + i + " was written under protocol 0x" + other.toString(16) +
         "; this page reads 0x" + TABLE.fingerprint.toString(16));
+      err.fingerprint = other;
+      throw err;
     }
     let values = null;
     if (found.layout && payload.length >= found.layout.size) values = decodeLayout(found.layout, payload.subarray(0, found.layout.size));

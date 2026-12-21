@@ -48,6 +48,7 @@
     .seg button.on { background: var(--ink); color: #fff; }
     .seg.maps { margin-top: 10px; border: 2px solid var(--line); }
     .note { margin: 0 4px; font-size: 15px; color: var(--dim); }
+    .note a { color: var(--flight); font-weight: 700; }
     .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .tile { background: var(--card); border-radius: 12px; padding: 10px 14px; }
     .tk { color: var(--dim); font-size: 15px; } .tv { font-size: 24px; font-weight: 800; }
@@ -190,9 +191,9 @@
 
   <!-- Generated codec (proto/gen/htg4_msg.js) and the log reader, served beside this page.
        Nothing is drawn until a log is opened. -->
-  <script src="htg4_msg.js?v=d82c410f"></script>
-  <script src="flight_log.js?v=d82c410f"></script>
-  <script src="flight_review.js?v=d82c410f"></script>
+  <script src="htg4_msg.js?v=36e82ebbd"></script>
+  <script src="flight_log.js?v=36e82ebbd"></script>
+  <script src="flight_review.js?v=36e82ebbd"></script>
   <script>
     FlightReview.watchFile();
     FlightReview.openFromAddress();

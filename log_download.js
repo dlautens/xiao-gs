@@ -349,7 +349,6 @@
     this.chr = null; // { status, commands, data, unlock, profile, textlog, verdict }
     this.watched = null;
     this.writing = Promise.resolve();
-    this.listening = false; // listening for the known Tracker before the reload's connect
     this.pending = {}; // id -> when a read or write that has not answered was asked
     this.asks = 0;
     this.failedAt = 0; // when the link's check (check) first failed since one last answered, or 0
@@ -398,22 +397,6 @@
       dev.watchAdvertisements({ signal: stop.signal }).catch(function () { end(true); }); // as with no listening: connect
     });
   }
-  // After a reload: the Tracker Chrome already granted this page (getDevices), once its scan has heard it, with no
-  // device list. Resolves null when there is none; a known Tracker not heard ends with the link not_heard.
-  Tracker.prototype.reconnect = async function (bluetooth) {
-    if (typeof bluetooth.getDevices !== "function" || this.listening) return null;
-    const dev = (await bluetooth.getDevices()).find(function (d) { return NAMES.indexOf(d.name) >= 0; });
-    if (!dev) return null;
-    this.hooks.onState(false, "", "listening");
-    this.listening = true;
-    const yes = await heard(dev);
-    this.listening = false;
-    if (!yes) {
-      this.hooks.onState(false, "", "not_heard");
-      return null;
-    }
-    return this.open(dev);
-  };
   // Connect Tracker: always the device list. A paired Tracker connects with no PIN; one that lost this phone's pairing
   // asks for it (WEB.md, Connecting).
   Tracker.prototype.connect = async function (bluetooth) {
@@ -422,9 +405,11 @@
       optionalServices: [SERVICE],
     }));
   };
-  // Disconnect: releases the link on purpose, so the Tracker advertises again.
+  // Disconnect: releases the link on purpose, so the Tracker advertises again, and the drop reports it. With no link
+  // up (the page listening for it, or waiting to try again) the link is idle at once.
   Tracker.prototype.disconnect = function () {
     if (this.connected()) this.dev.gatt.disconnect();
+    else this.hooks.onState(false, "", "idle");
   };
   // The same link over a USB cable (Web Serial): the port picker, then the USB command mode.
   Tracker.prototype.connectCable = async function (serial) {
@@ -535,7 +520,10 @@
   const CABLE_KEEPALIVE_MS = C.TABLE.constants.usb_frame.keepalive_ms.value;
   const CABLE_ANSWER_MS = 2000; // a read or write with no answer by then failed
   const CABLE_ENTER_MS = 3000; // the board's first status after `cmdmode`
-  const CABLE_ENTER = "\r\ncmdmode\r\n"; // the console command that starts the mode
+  // The console command that starts the mode. The console ends a line at CR or at LF, so a CR LF ending would leave
+  // the LF unread, and the mode's frame reader would count it as a bad frame (#1582). The leading CR ends any
+  // half-typed line.
+  const CABLE_ENTER = "\rcmdmode\r";
 
   // One frame as the board's wire bytes: {channel, op, seq, body} to a zero, then the link frame.
   function encodeUsbFrame(f) {
@@ -1467,7 +1455,7 @@
         let why = "not heard";
         if (await heard(dev)) {
           if (!hold) break; // Disconnect ended the listen; do not connect
-          try { await tracker.open(dev); } catch (e) { why = String(e.message || e); }
+          try { await tracker.open(dev); } catch (e) { why = failText(e); }
         }
         if (!hold) {
           if (tracker.connected()) tracker.disconnect(); // a connect that finished after Disconnect
@@ -1546,11 +1534,20 @@
     });
     draw();
     if (typeof setInterval === "function") setInterval(function () { tracker.check(); }, CHECK_MS);
-    // After a reload: the Tracker Chrome already granted this page, with no device list (WEB.md, Connecting).
-    const reconnect = function () {
-      if (!navigator.bluetooth) return;
-      hold = true;
-      tracker.reconnect(navigator.bluetooth).catch(failed);
+    // After a reload: the Tracker Chrome already granted this page (getDevices), once its scan has heard it, with no
+    // device list (WEB.md, Connecting). Not heard: its line says so, and Connect opens the list.
+    const reconnect = async function () {
+      if (!navigator.bluetooth || typeof navigator.bluetooth.getDevices !== "function") return;
+      try {
+        const dev = (await navigator.bluetooth.getDevices()).find(function (d) { return NAMES.indexOf(d.name) >= 0; });
+        if (!dev) return;
+        hold = true;
+        tracker.hooks.onState(false, "", "listening");
+        const yes = await heard(dev);
+        if (!hold) return; // Disconnect ended the listen
+        if (yes) await tracker.open(dev);
+        else tracker.hooks.onState(false, "", "not_heard");
+      } catch (e) { failed(e); }
     };
     return { session: session, tracker: tracker, draw: draw, reconnect: reconnect };
   }

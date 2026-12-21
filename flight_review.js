@@ -480,7 +480,7 @@
       file.arrayBuffer().then(function (buf) {
         mount(root.FlightLog.build(new Uint8Array(buf), root.HTG4Msg));
         note.textContent = "Showing " + file.name + ".";
-      }).catch(function (e) { note.textContent = "Could not read " + file.name + ": " + e.message; });
+      }).catch(function (e) { showReadError(note, "Could not read " + file.name + ": ", e); });
     });
   }
 
@@ -598,8 +598,36 @@
       mount(root.FlightLog.build(new Uint8Array(buf), root.HTG4Msg));
       $("fr-filenote").textContent = "Showing the log from the control page.";
     }).catch(function (e) {
-      $("fr-filenote").textContent = "Could not show the log from the control page (" + e.message + "). Save it there and open the file here.";
+      showReadError($("fr-filenote"), "Could not show the log from the control page (", e,
+        "). Save it there and open the file here.");
     });
+  }
+
+  // A log from another protocol: the published folder for that fingerprint holds the page that can read it.
+  const OTHER_PROTOCOL = "This log is from another protocol: open it with this page";
+  function fingerprintFolder(fp) {
+    return (fp >>> 0).toString(16).padStart(8, "0");
+  }
+  function publishedPage(fp) {
+    const path = (root.location && root.location.pathname) || "";
+    const parts = path.split("/");
+    parts.pop();
+    const here = parts[parts.length - 1] || "";
+    const up = /^[0-9a-f]{8}$/.test(here) ? "../" : "";
+    return up + fingerprintFolder(fp) + "/flight_review.html";
+  }
+  function showReadError(note, prefix, err, suffix) {
+    const fp = err && err.fingerprint;
+    const mine = root.HTG4Msg && root.HTG4Msg.TABLE && root.HTG4Msg.TABLE.fingerprint;
+    note.textContent = "";
+    if (fp !== undefined && mine !== undefined && (fp >>> 0) !== (mine >>> 0)) {
+      const a = root.document.createElement("a");
+      a.textContent = OTHER_PROTOCOL;
+      a.href = publishedPage(fp);
+      note.appendChild(a);
+      return;
+    }
+    note.textContent = prefix + err.message + (suffix || "");
   }
 
   // A close with a reason shows its close_reason name in words (power on, new load), or its number when the
@@ -612,6 +640,7 @@
       m.kind;
   }
 
-  root.FlightReview = { mount: mount, derive: derive, openFromAddress: openFromAddress, watchFile: watchFile, markText: markText };
+  root.FlightReview = { mount: mount, derive: derive, openFromAddress: openFromAddress, watchFile: watchFile, markText: markText,
+    publishedPage: publishedPage, showReadError: showReadError, OTHER_PROTOCOL: OTHER_PROTOCOL };
   if (typeof module !== "undefined") module.exports = root.FlightReview;
 })(typeof window !== "undefined" ? window : globalThis);
