@@ -358,6 +358,7 @@
     baro_never_sampled: "Baro never sampled",
     accel_not_reported: "Accel not reported",
     accel_stale: "Accel reading stale",
+    accel_int1_lost: "Accel interrupt lost: reading slow",
     accel_faulted: "Accel fault",
     accel_never_sampled: "Accel never sampled",
     logger_not_reported: "Log not reported",
@@ -1251,6 +1252,24 @@
     if (p.event_age_ds === 65535) return row("Last event", label + ", 6553 s or more before this packet");
     return row("Last event", label + ", " + ageText(p.event_age_ds / 10) + " before this packet");
   };
+  // The retrieval preset from the packet (lora.md, The packet; #1119): in flight (inUse false) the one for landing,
+  // or a change sent in flight that waits for it; in Retrieval the one in use. Named from setPresets, else by
+  // number. No row before flight has said.
+  Viewer.prototype.presetRow = function (inUse) {
+    const parts = this.field("retrieval_preset").parts;
+    const none = this.Msg.TABLE.constants.lora_packet.preset_none.value;
+    const active = this.Msg.partValue(parts.active, this.pkt.retrieval_preset);
+    const stored = this.Msg.partValue(parts.stored, this.pkt.retrieval_preset);
+    const presets = this.presets;
+    const name = function (n) {
+      const prof = presets.find(function (x) { return x.number === n; });
+      return prof ? prof.label : "preset " + n;
+    };
+    if (active === none) return "";
+    if (inUse) return row("Retrieval preset", name(active) + ", in use");
+    if (stored !== none) return row("Retrieval preset", name(stored) + ", applies at landing");
+    return row("Retrieval preset", name(active) + " at landing");
+  };
   Viewer.prototype.flightHtml = function () {
     const p = this.pkt;
     if (!p) {
@@ -1288,15 +1307,20 @@
         '<a class="btn" href="https://maps.google.com/?q=' + encodeURIComponent(pos) + '">Google Maps</a></div>';
     }
     const noNav = this.Msg.enumName(this.field("nav_quality"), p.nav_quality) === "none";
+    // In flight the preset goes under Flight, in Retrieval under Retrieval.
+    const inUse = st.state === "retrieval";
+    const preset = this.presetRow(inUse);
     return this.fold("flight", "Flight",
       row("State", st.text) +
       row("Altitude", noNav ? "no estimate" : p.alt_agl_m.toFixed(0) + " m above ground") +
       row("Vertical speed", noNav ? "no estimate" : Math.abs(up).toFixed(1) + " m/s " + (up >= 0 ? "up" : "down")) +
       this.navRows(p) +
       this.eventRow(p) +
-      row("Height (GPS)", this.gpsHeightText())) +
+      row("Height (GPS)", this.gpsHeightText()) +
+      (inUse ? "" : preset)) +
       this.fold("position", "Position", pin + row("GPS", this.gpsText(), fl.gps_valid ? "ok" : "warn")) +
       this.fold("retrieval", "Retrieval",
+        (inUse ? preset : "") +
         row("Retrieval latch", fl.retrieval_latch ? "ON" : "off") + row("Step", step) +
         row("Rocket Bluetooth", fl.ble_on ? "ON" : "off")) + this.findHtml(st, fl) + this.profileHtml(st) +
       this.fold("health", "Health",

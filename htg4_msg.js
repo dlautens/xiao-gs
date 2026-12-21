@@ -12,6 +12,10 @@ const TABLE = {
    "next_tx_slack_pct": {
     "unit": "%",
     "value": 5
+   },
+   "preset_none": {
+    "unit": "1",
+    "value": 15
    }
   },
   "usb_frame": {
@@ -118,6 +122,11 @@ const TABLE = {
     "accel_faulted": {
      "guide": "ack",
      "level": "faulted",
+     "no_guide": "ack"
+    },
+    "accel_int1_lost": {
+     "guide": "ack",
+     "level": "degraded",
      "no_guide": "ack"
     },
     "accel_never_sampled": {
@@ -344,6 +353,7 @@ const TABLE = {
    "type": "u8",
    "values": {
     "accel_faulted": 168,
+    "accel_int1_lost": 165,
     "accel_never_sampled": 169,
     "accel_not_reported": 160,
     "accel_stale": 164,
@@ -627,7 +637,7 @@ const TABLE = {
    }
   }
  },
- "fingerprint": 1727115224,
+ "fingerprint": 4091020077,
  "frame": [
   {
    "bytes": {
@@ -5211,7 +5221,7 @@ const TABLE = {
    {
     "fields": [
      {
-      "const": 1727115224,
+      "const": 4091020077,
       "count": 1,
       "fingerprint": true,
       "name": "fingerprint",
@@ -5659,7 +5669,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 45016,
+     "const": 813,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -5945,9 +5955,28 @@ const TABLE = {
     },
     {
      "count": 1,
-     "name": "pad1",
+     "name": "retrieval_preset",
      "offset": 62,
-     "type": "u16",
+     "parts": {
+      "active": {
+       "count": 1,
+       "lsb": 0,
+       "width": 4
+      },
+      "stored": {
+       "count": 1,
+       "lsb": 4,
+       "width": 4
+      }
+     },
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad1",
+     "offset": 63,
+     "type": "u8",
      "unit": "1"
     }
    ],
@@ -5959,7 +5988,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 45016,
+     "const": 813,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6056,7 +6085,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1727115224,
+     "const": 4091020077,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6659,7 +6688,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1727115224,
+     "const": 4091020077,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -7006,7 +7035,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1727115224,
+     "const": 4091020077,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -7416,7 +7445,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1727115224,
+     "const": 4091020077,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
