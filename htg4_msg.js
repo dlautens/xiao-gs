@@ -638,7 +638,7 @@ const TABLE = {
    }
   }
  },
- "fingerprint": 1217673918,
+ "fingerprint": 1294591361,
  "frame": [
   {
    "bytes": {
@@ -757,8 +757,7 @@ const TABLE = {
      {
       "bits": {
        "corrupt": 1,
-       "last": 0,
-       "truncated": 2
+       "last": 0
       },
       "count": 1,
       "name": "flags",
@@ -1070,6 +1069,7 @@ const TABLE = {
      "count": 1,
      "enum": {
       "delete": 2,
+      "list": 3,
       "mark_copied": 1
      },
      "name": "op",
@@ -1088,9 +1088,16 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "count": 2,
-     "name": "pad0",
+     "count": 1,
+     "name": "first",
      "offset": 10,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad0",
+     "offset": 11,
      "type": "u8",
      "unit": "1"
     }
@@ -3084,6 +3091,91 @@ const TABLE = {
   {
    "fields": [
     {
+     "count": 8,
+     "name": "start_us",
+     "offset": 0,
+     "type": "i64",
+     "unit": "us"
+    },
+    {
+     "count": 1,
+     "name": "oldest_id",
+     "offset": 64,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 8,
+     "name": "log_id",
+     "offset": 68,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 8,
+     "name": "size_bytes",
+     "offset": 100,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "bits": {
+      "copied": 3,
+      "flight": 2,
+      "gps_time": 1,
+      "open": 0,
+      "other_format": 4
+     },
+     "count": 8,
+     "name": "log_flags",
+     "offset": 132,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 8,
+     "name": "close_reason",
+     "offset": 140,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "count",
+     "offset": 148,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "first",
+     "offset": 149,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "older",
+     "offset": 150,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad0",
+     "offset": 151,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 1094,
+   "kind": "bus",
+   "name": "log_list",
+   "size": 152
+  },
+  {
+   "fields": [
+    {
      "count": 1,
      "name": "log_id",
      "offset": 0,
@@ -4947,6 +5039,7 @@ const TABLE = {
      "count": 1,
      "enum": {
       "delete": 2,
+      "list": 3,
       "mark_copied": 1
      },
      "name": "op",
@@ -4965,9 +5058,16 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "count": 2,
-     "name": "pad0",
+     "count": 1,
+     "name": "first",
      "offset": 10,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad0",
+     "offset": 11,
      "type": "u8",
      "unit": "1"
     }
@@ -5236,7 +5336,7 @@ const TABLE = {
    {
     "fields": [
      {
-      "const": 1217673918,
+      "const": 1294591361,
       "count": 1,
       "fingerprint": true,
       "name": "fingerprint",
@@ -5623,6 +5723,7 @@ const TABLE = {
   "link_pong": 1298,
   "link_stats": 1036,
   "log_density": 1048,
+  "log_list": 1094,
   "log_record": 1282,
   "log_recovery": 1059,
   "logger_health": 1058,
@@ -5686,7 +5787,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 15038,
+     "const": 58753,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -5996,7 +6097,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 15038,
+     "const": 58753,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6093,7 +6194,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1217673918,
+     "const": 1294591361,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6696,7 +6797,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1217673918,
+     "const": 1294591361,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -7043,7 +7144,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1217673918,
+     "const": 1294591361,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -7453,7 +7554,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1217673918,
+     "const": 1294591361,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",

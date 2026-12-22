@@ -711,16 +711,25 @@
   // takes, a little more than the file, so it only bounds progress (channels.md, Transfer and resume; #1156). The
   // end is the log's own (whole) when the log was closed as the send was asked; an open log sends a snapshot of what
   // is written then, and Download again fetches the rest.
-  function Receiver(logId, sizeBytes) {
+  // The list's start of one log can move a little (a GPS time follows the Tracker's time fit) or change kind (board
+  // time until the fit, GPS time after); a later log of the same id opened at another power-up, seconds or more apart.
+  const START_SLACK_US = 1000000n;
+  function sameStart(a, b) {
+    if (a.gpsTime !== b.gpsTime) return true; // not comparable: the size alone tells
+    return (a.startUs > b.startUs ? a.startUs - b.startUs : b.startUs - a.startUs) <= START_SLACK_US;
+  }
+
+  function Receiver(logId, sizeBytes, start) {
     this.logId = logId >>> 0;
     this.sizeBytes = sizeBytes;
+    this.start = start; // the list's start and its kind when the copy began
+    this.listedMax = sizeBytes; // the largest size the list gave this log since: a log only grows
     this.offset = 0;
     this.parts = [];
     this.done = false;
     this.whole = false;
     this.closedAsked = false; // the log was closed when the running send was asked
     this.corrupt = false;
-    this.truncated = false;
   }
 
   Receiver.prototype.accept = function (chunk) {
@@ -732,7 +741,6 @@
     this.parts.push(new Uint8Array(chunk.payload));
     this.offset += chunk.payload.length;
     if (chunk.flags & CHUNK_FLAG.corrupt) this.corrupt = true;
-    if (chunk.flags & CHUNK_FLAG.truncated) this.truncated = true;
     if (chunk.flags & CHUNK_FLAG.last) {
       this.done = true;
       this.whole = this.closedAsked;
@@ -902,6 +910,21 @@
     this.textNote = ""; // the Tracker's answer to the last Set
     this.writeId = (Date.now() >>> 0) || 1; // names each text-log write; the read answers with it
   }
+  // The link came up to this Tracker: key is its Bluetooth device id, or the cable's port. Log ids repeat across
+  // Trackers, so what the page holds by log id is dropped for another Tracker: copies, saved bytes, starts, verdicts,
+  // a delete under way and the not-copied answers. A Tracker reached over the other link, or by a replugged cable (a
+  // new port), counts as another Tracker, and its copies start again. True when the Tracker is another.
+  Session.prototype.device = function (key) {
+    if (key === this.deviceKey) return false;
+    this.deviceKey = key;
+    this.copies = {};
+    this.saved = {};
+    this.starts = {};
+    this.verdicts = {};
+    this.deleting = 0;
+    this.uncopied = {};
+    return true;
+  };
   // The link changed (Tracker hooks.onState). link names the state; up alone means up or idle (tests).
   Session.prototype.setLink = function (up, text, link) {
     this.up = up;
@@ -1005,7 +1028,10 @@
     const self = this;
     st.logs.forEach(function (l) {
       const r = self.copies[l.logId];
-      if (r) r.sizeBytes = l.sizeBytes;
+      if (r) {
+        r.sizeBytes = l.sizeBytes;
+        if (l.sizeBytes > r.listedMax) r.listedMax = l.sizeBytes;
+      }
     });
     // Only the status that names this ask ends it: one from before the Tracker judged the ask names an earlier one
     // (#760), and a send that starts and ends in one pass still names it (channels.md, Log download; #1168).
@@ -1061,7 +1087,15 @@
       return null;
     }
     let r = this.copies[logId];
-    if (!r) r = this.copies[logId] = new Receiver(logId, l.sizeBytes);
+    // A copy goes on only in the log it came from: the list's start is the copy's (sameStart), and the log hasn't
+    // shrunk below a size the list gave it (an open log's copy can run past the listed size, so that isn't the test).
+    // Otherwise the id names another log, and its copy starts from 0.
+    if (r && (!sameStart(r.start, l) || l.sizeBytes < r.listedMax)) {
+      delete this.saved[logId];
+      delete this.starts[logId];
+      r = null;
+    }
+    if (!r) r = this.copies[logId] = new Receiver(logId, l.sizeBytes, { startUs: l.startUs, gpsTime: l.gpsTime });
     this.note = "";
     this.retried = -1;
     return this.ask(r);
@@ -1207,7 +1241,7 @@
   Session.prototype.copyText = function (logId) {
     const r = this.copies[logId];
     if (!r) return "";
-    const dmg = r.corrupt || r.truncated ? ", the log has a damaged record" : "";
+    const dmg = r.corrupt ? ", the log has a damaged record" : "";
     if (this.checked(logId)) return "full copy, checked" + (this.saved[logId] === r.offset ? ", saved" : ", not saved yet") + dmg;
     if (this.asked === logId) return "downloading " + sizeText(r.offset) + " of about " + sizeText(r.sizeBytes) + dmg;
     if (r.done) {
@@ -1454,7 +1488,13 @@
         draw();
       },
       onState: function (up, text, link) {
-        if (up) beenUp = true;
+        if (up) {
+          beenUp = true;
+          // Another Tracker's log of the same id is not the one a drop interrupted.
+          if (session.device(tracker.dev && (tracker.dev.cable ? tracker.dev.port : tracker.dev.id || tracker.dev))) {
+            resume = 0;
+          }
+        }
         if (!up && hold && beenUp && session.asked) resume = session.asked;
         session.setLink(up, text, link);
         session.overCable = !!(up && tracker.dev && tracker.dev.cable);
