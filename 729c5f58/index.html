@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HT-G4 setup</title>
+  <!-- Setup for a device that has never used the phone page (#1540). The control page is control.html. -->
+  <style>
+    * { box-sizing: border-box; margin: 0; }
+    body { background: #ebe8e1; color: #16181d; font: 17px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+      overflow-wrap: anywhere; padding: 16px; }
+    h1 { font-size: 28px; margin-bottom: 8px; }
+    h2 { font-size: 16px; letter-spacing: .06em; text-transform: uppercase; color: #4a4d55; margin: 18px 0 8px; }
+    ol { padding-left: 1.3em; }
+    li { margin: 6px 0; }
+    .note { margin: 8px 0 0; font-size: 15px; color: #4a4d55; }
+    .lk { position: relative; margin: 8px 0 0; padding: 4px 4px 4px 12px; border-radius: 12px; background: #fff;
+      border-left: 8px solid #a8001c; font-size: 16px; height: 36px; overflow: hidden; overflow-wrap: normal; }
+    .lk.open { overflow: visible; }
+    .lkrow { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; height: 28px; }
+    .lktext { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: .35em; cursor: pointer; }
+    .lktext b { flex: none; white-space: nowrap; }
+    .lkcut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .lk button { flex: none; font: inherit; font-weight: 700; background: #16181d; color: #fff; border: 0; border-radius: 14px;
+      min-height: 0; min-width: 0; padding: 1px 10px; font-size: 14px; line-height: 1.2; }
+    .why.open { position: absolute; left: 0; right: 0; top: 100%; z-index: 3; margin: 0; padding: 6px 12px; background: #fff;
+      border-radius: 0 0 12px 12px; font-size: 15px; white-space: normal; cursor: pointer; }
+    .lk-answering, .lk-up { border-color: #0b5d1e; }
+    .lk-connecting, .lk-listening { border-color: #0b3d91; }
+    a.btn { font: inherit; font-weight: 800; background: #16181d; color: #fff; border: 0; border-radius: 28px;
+      min-height: 48px; padding: 0 20px; text-decoration: none; display: inline-flex; align-items: center; margin-top: 16px; }
+    #r-tracker { display: none; }
+  </style>
+</head>
+<body>
+  <h1>Set up this device</h1>
+  <p>This page is for a device that has never used the phone page. After both boards answer, open the interface and bookmark that address. Nothing here detects whether a device is new.</p>
+
+  <h2>Android phone, Chrome</h2>
+  <ol>
+    <li>Open this address in Chrome. Web Bluetooth needs HTTPS; this public page is served over HTTPS.</li>
+    <li>Tap Connect on the ground station line and pick <b>XIAO-GS</b>. Type the PIN only when the board does not already hold this phone's pairing.</li>
+    <li>Tap Connect on the Tracker line and pick <b>XIAO-LOG</b>, or <b>HTG4-TRK</b> on the HT-G4 board. The Tracker asks for the same PIN, once per phone. Its Bluetooth is on at pad Safe.</li>
+    <li>When both lines say answering, open the interface and bookmark that address. A later visit uses the bookmark. After this test the interface reconnects to both boards with no device pick.</li>
+  </ol>
+
+  <h2>Desktop Chrome on Linux</h2>
+  <p class="note">Reference machine: falcon, a System76 Lemur Pro running Pop!_OS 24.04 (GNOME, BlueZ) with Google Chrome. Other Linux desktops such as eagle (Linux Mint 21.3) follow the same steps.</p>
+  <ol>
+    <li>Open this address in Chrome. Web Bluetooth needs HTTPS.</li>
+    <li>On Linux Chrome, Connect opens no PIN prompt. Pair the ground station and the Tracker in the computer's Bluetooth settings first, with the PIN.</li>
+    <li>Then tap Connect on each line and pick that board, as on the phone.</li>
+    <li>When both lines say answering, open the interface and bookmark that address.</li>
+  </ol>
+  <p class="note">The GNOME Bluetooth taps, and whether this Chrome needs a flag before Web Bluetooth appears, are not recorded from the bench yet.</p>
+
+  <h2>Test both boards</h2>
+  <p>Each Connect is the interface's own Connect. A board that answers here is one the interface then reconnects to.</p>
+  <div id="r-gsLine"></div>
+  <div id="r-trkLine"></div>
+  <div id="r-tracker"></div>
+
+  <a class="btn" href="control.html">Open the interface</a>
+  <script src="htg4_msg.js?v=dc60fbaaf"></script>
+  <script src="patch.js?v=dc60fbaaf"></script>
+  <script src="gs_envelope.js?v=dc60fbaaf"></script>
+  <script src="flight_log.js?v=dc60fbaaf"></script>
+  <script src="log_download.js?v=dc60fbaaf"></script>
+  <script src="setup.js?v=dc60fbaaf"></script>
+</body>
+</html>
