@@ -638,7 +638,7 @@ const TABLE = {
    }
   }
  },
- "fingerprint": 1922850648,
+ "fingerprint": 1772631594,
  "frame": [
   {
    "bytes": {
@@ -1239,9 +1239,9 @@ const TABLE = {
     {
      "bits": {
       "alive_valid": 4,
-      "boot_valid": 6,
       "kept_valid": 0,
       "miss_valid": 3,
+      "new_load": 6,
       "panic_pending": 2,
       "panic_valid": 1,
       "planned_wake": 5,
@@ -1357,22 +1357,9 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "count": 1,
-     "enum": {
-      "none": 1,
-      "not_read": 0,
-      "other_build": 3,
-      "this_build": 2
-     },
-     "name": "build_marker",
-     "offset": 52,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 3,
+     "count": 4,
      "name": "pad2",
-     "offset": 53,
+     "offset": 52,
      "type": "u8",
      "unit": "1"
     }
@@ -5322,7 +5309,7 @@ const TABLE = {
    {
     "fields": [
      {
-      "const": 1922850648,
+      "const": 1772631594,
       "count": 1,
       "fingerprint": true,
       "name": "fingerprint",
@@ -5339,46 +5326,46 @@ const TABLE = {
      },
      {
       "count": 1,
+      "name": "build_id",
+      "offset": 8,
+      "type": "u32",
+      "unit": "1"
+     },
+     {
+      "count": 1,
       "enum": {
        "flight": 0,
        "sim": 1
       },
       "name": "sim_bit",
-      "offset": 8,
+      "offset": 12,
       "type": "u8",
       "unit": "1"
      },
      {
       "count": 1,
       "name": "header_flags",
-      "offset": 9,
-      "type": "u8",
-      "unit": "1"
-     },
-     {
-      "count": 32,
-      "name": "firmware_bytes",
-      "offset": 10,
+      "offset": 13,
       "type": "u8",
       "unit": "1"
      },
      {
       "count": 1,
       "name": "log_format",
-      "offset": 42,
+      "offset": 14,
       "type": "u8",
       "unit": "1"
      },
      {
       "count": 1,
       "name": "boot_verdict",
-      "offset": 43,
+      "offset": 15,
       "type": "u8",
       "unit": "1"
      }
     ],
     "name": "flight_header",
-    "size": 44,
+    "size": 16,
     "type": 2
    },
    {
@@ -5773,7 +5760,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 24408,
+     "const": 13866,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6083,7 +6070,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 24408,
+     "const": 13866,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6180,7 +6167,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1922850648,
+     "const": 1772631594,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6783,7 +6770,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1922850648,
+     "const": 1772631594,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6869,19 +6856,12 @@ const TABLE = {
      "offset": 13,
      "type": "u8",
      "unit": "1"
-    },
-    {
-     "count": 16,
-     "name": "build_id",
-     "offset": 16,
-     "type": "u8",
-     "unit": "1"
     }
    ],
    "id": 1296,
    "kind": "wire",
    "name": "link_hello",
-   "size": 32
+   "size": 16
   },
   {
    "fields": [
@@ -7130,7 +7110,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1922850648,
+     "const": 1772631594,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -7533,18 +7513,18 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "count": 16,
+     "count": 1,
      "name": "build_id",
      "offset": 8,
-     "type": "u8",
+     "type": "u32",
      "unit": "1"
     },
     {
-     "const": 1922850648,
+     "const": 1772631594,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
-     "offset": 24,
+     "offset": 12,
      "type": "u32",
      "unit": "1"
     }
@@ -7552,7 +7532,7 @@ const TABLE = {
    "id": 1308,
    "kind": "wire",
    "name": "gs_build",
-   "size": 28
+   "size": 16
   }
  ]
 };

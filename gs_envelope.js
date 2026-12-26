@@ -105,8 +105,8 @@
     const d = decodePrefix(Msg, "gs_build", dv);
     if (d.err) return { err: "ground station on another protocol (" + d.err + ")", foreign: true };
     const m = d.msg;
-    const text = String.fromCharCode.apply(null, Array.from(m.build_id).filter(function (c) { return c !== 0; }));
-    return { build: { version: m.fw_major + "." + m.fw_minor + "." + m.fw_patch, id: text } };
+    const FL = globalThis.FlightLog || require("./flight_log.js");
+    return { build: { version: m.fw_major + "." + m.fw_minor + "." + m.fw_patch, id: FL.buildIdText(m.build_id) } };
   }
 
   // Type 4: the last known packet with its two stamps in the phone's clock (proto/gs_last_packet.yaml).

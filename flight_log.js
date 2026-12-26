@@ -31,6 +31,12 @@
   }
   const ascii = function (bytes) { return String.fromCharCode.apply(null, Array.from(bytes).filter(function (b) { return b >= 32 && b < 127; })); };
 
+  // The build ID as people see it (docs/design/messages.md, The protocol): 561656b, 561656b-dirty or unknown.
+  function buildIdText(id) {
+    if (!id) return "unknown";
+    return (id >>> 4).toString(16).padStart(7, "0") + ((id & 0xf) !== 0 ? "-dirty" : "");
+  }
+
   function build(bytes, M) {
     M = M || root.HTG4Msg;
     const log = M.decodeLog(bytes), recs = log.records;
@@ -110,7 +116,7 @@
     const gps = { t: [], lat: [], lon: [], h: [], sv: [], hdop: [], fix3d: [], vAcc: [] }, noFix = [];
     const states = [], events = [], marks = [], text = [], byNumber = {}, cmdList = [], counts = {};
     const repeats = {}, health = [];
-    let meta = { demo: false, sim: false, name: "", logId: null, board: "", firmware: "", launchUtcMs: null,
+    let meta = { demo: false, sim: false, name: "", logId: null, board: "", build: "", launchUtcMs: null,
       bytes: bytes.length, skippedBytes: log.skipped, restarts: reboots.length, navFromBaro: false, noLaunch: false,
       navFrame: null };
     let oldMarks = [], oldStates = [], tFirst = null, tLast = null;
@@ -128,7 +134,7 @@
       if (!v) return;
       switch (r.name) {
         case "flight_header":
-          meta.logId = v.log_id; meta.sim = v.sim_bit === 1; meta.firmware = ascii(v.firmware_bytes);
+          meta.logId = v.log_id; meta.sim = v.sim_bit === 1; meta.build = buildIdText(v.build_id);
           if (!marks.some(function (m) { return m.kind === "open"; })) marks.push({ t: t, kind: "open" });
           break;
         case "log_name": meta.name = ascii(v.name.slice(0, v.name_len)); break;
@@ -312,6 +318,6 @@
     };
   }
 
-  root.FlightLog = { build: build, leapS: leapS, LEAP_S: LEAP_S, GPS_EPOCH_MS: GPS_EPOCH_MS };
+  root.FlightLog = { build: build, buildIdText: buildIdText, leapS: leapS, LEAP_S: LEAP_S, GPS_EPOCH_MS: GPS_EPOCH_MS };
   if (typeof module !== "undefined") module.exports = root.FlightLog;
 })(typeof window !== "undefined" ? window : globalThis);

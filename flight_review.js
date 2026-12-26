@@ -1,7 +1,7 @@
 /* The flight review page: shows one flight from a saved log. It only reads; it sends nothing.
  *
  * The flight object (what the log reader hands this file; tools/flight_review_demo.js builds one for tests):
- *   meta     {name, logId, board, firmware, sim, demo, launchUtcMs (null if unknown), bytes, skippedBytes,
+ *   meta     {name, logId, board, build, sim, demo, launchUtcMs (null if unknown), bytes, skippedBytes,
  *             restarts, navFromBaro, noLaunch,
  *             navFrame  "pad" when the log has navigation records, null when navigation is absent.
  *                       alt below is height above the pad}
@@ -626,7 +626,7 @@
     kv("fr-gpsfacts", "Fix lost in flight", lostS ? lostS.toFixed(1) + " s" : "never", lostS ? "v-warn" : "");
     kv("fr-gpsfacts", "Worst DOP in flight", flightDop.length ? Math.max.apply(null, flightDop).toFixed(1) : "—");
     kv("fr-logfacts", "Log", (f.meta.logId === null ? "—" : "#" + f.meta.logId) + (f.meta.board ? ", " + f.meta.board : ""));
-    kv("fr-logfacts", "Firmware", f.meta.firmware || "—");
+    kv("fr-logfacts", "Build", f.meta.build || "—");
     if (f.meta.navFrame === "pad") kv("fr-logfacts", "Navigation altitude", "height above the pad, as navigation measured it");
     kv("fr-logfacts", "Size", (f.meta.bytes / 1024).toFixed(0) + " KiB");
     kv("fr-logfacts", "Length", fmtDur(f.tEnd - f.tStart));
