@@ -382,6 +382,7 @@
     link_guide_faulted: "Guide faulted",
     link_down: "Guide link down",
     flight_not_reported: "Flight not reported",
+    flight_power_off: "Power off before the next flight",
     flight_fault_armed_link_lost: "Fault while armed: link lost 60 s",
     flight_fault_armed_xiao_restarted: "Fault while armed: XIAO restarted",
     ble_not_reported: "Bluetooth not reported",

@@ -225,9 +225,14 @@ const TABLE = {
      "no_guide": "ack"
     },
     "flight_not_reported": {
-     "guide": "ack",
+     "guide": "block",
      "level": "not_reported",
-     "no_guide": "ack"
+     "no_guide": "block"
+    },
+    "flight_power_off": {
+     "guide": "block",
+     "level": "degraded",
+     "no_guide": "block"
     },
     "gps_no_3d_fix": {
      "guide": "block",
@@ -374,6 +379,7 @@ const TABLE = {
     "flight_fault_armed_link_lost": 136,
     "flight_fault_armed_xiao_restarted": 137,
     "flight_not_reported": 128,
+    "flight_power_off": 132,
     "gps_no_3d_fix": 24,
     "gps_not_reported": 16,
     "gps_poor_fix": 20,
@@ -638,7 +644,7 @@ const TABLE = {
    }
   }
  },
- "fingerprint": 2991205243,
+ "fingerprint": 1620241088,
  "frame": [
   {
    "bytes": {
@@ -5309,7 +5315,7 @@ const TABLE = {
    {
     "fields": [
      {
-      "const": 2991205243,
+      "const": 1620241088,
       "count": 1,
       "fingerprint": true,
       "name": "fingerprint",
@@ -5760,7 +5766,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 11131,
+     "const": 60096,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6070,7 +6076,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 11131,
+     "const": 60096,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6167,7 +6173,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 2991205243,
+     "const": 1620241088,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6770,7 +6776,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 2991205243,
+     "const": 1620241088,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -7110,7 +7116,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 2991205243,
+     "const": 1620241088,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -7520,7 +7526,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 2991205243,
+     "const": 1620241088,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
