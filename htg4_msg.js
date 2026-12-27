@@ -575,16 +575,6 @@ const TABLE = {
     "unknown": 3
    }
   },
-  "retrieval_step": {
-   "doc": "How far retrieval has got, for a board whose design uses it (the Guide's, #609): latched after landing, a Find received, Bluetooth on. The Tracker writes none: its Retrieval state is the one source (docs/design/board/tracker/flight.md, Restart).",
-   "type": "u8",
-   "values": {
-    "ble_on": 3,
-    "find_received": 2,
-    "latched": 1,
-    "none": 0
-   }
-  },
   "state": {
    "doc": "The flight state, one list for the Tracker, the Guide and the web page. Recovery means parachute deployment and Retrieval means finding the landed rocket. A reader takes an unknown code as no state.",
    "type": "u8",
@@ -635,7 +625,7 @@ const TABLE = {
    }
   }
  },
- "fingerprint": 2670376357,
+ "fingerprint": 1178108691,
  "frame": [
   {
    "bytes": {
@@ -1115,42 +1105,30 @@ const TABLE = {
     },
     {
      "count": 1,
-     "name": "log_id",
+     "name": "len",
      "offset": 4,
-     "type": "u32",
-     "unit": "1"
-    },
-    {
-     "count": 1,
-     "enum": {
-      "delete": 2,
-      "mark_copied": 1
-     },
-     "name": "op",
-     "offset": 8,
      "type": "u8",
      "unit": "1"
     },
     {
-     "count": 1,
-     "enum_ref": "log_verdict",
-     "name": "verdict",
-     "offset": 9,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 2,
+     "count": 3,
      "name": "pad0",
-     "offset": 10,
+     "offset": 5,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 136,
+     "name": "record",
+     "offset": 8,
      "type": "u8",
      "unit": "1"
     }
    ],
-   "id": 1090,
+   "id": 1081,
    "kind": "bus",
-   "name": "ble_log_verdict",
-   "size": 12
+   "name": "ble_profile_write",
+   "size": 144
   },
   {
    "fields": [
@@ -1205,6 +1183,21 @@ const TABLE = {
    "kind": "bus",
    "name": "ble_state",
    "size": 12
+  },
+  {
+   "fields": [
+    {
+     "count": 1,
+     "name": "ticket",
+     "offset": 0,
+     "type": "u32",
+     "unit": "1"
+    }
+   ],
+   "id": 1041,
+   "kind": "bus",
+   "name": "ble_unlock_request",
+   "size": 4
   },
   {
    "fields": [
@@ -4519,6 +4512,65 @@ const TABLE = {
    "fields": [
     {
      "count": 1,
+     "name": "ticket",
+     "offset": 0,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "log_id",
+     "offset": 4,
+     "type": "u32",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum": {
+      "delete": 2,
+      "mark_copied": 1
+     },
+     "name": "op",
+     "offset": 8,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum_ref": "log_verdict",
+     "name": "verdict",
+     "offset": 9,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "enum": {
+      "ble": 1,
+      "usb": 2
+     },
+     "name": "path",
+     "offset": 10,
+     "type": "u8",
+     "unit": "1"
+    },
+    {
+     "count": 1,
+     "name": "pad0",
+     "offset": 11,
+     "type": "u8",
+     "unit": "1"
+    }
+   ],
+   "id": 1090,
+   "kind": "bus",
+   "name": "trk_log_verdict",
+   "size": 12
+  },
+  {
+   "fields": [
+    {
+     "count": 1,
      "name": "height_m",
      "offset": 0,
      "type": "f32",
@@ -4746,42 +4798,6 @@ const TABLE = {
   {
    "fields": [
     {
-     "count": 1,
-     "name": "ticket",
-     "offset": 0,
-     "type": "u32",
-     "unit": "1"
-    },
-    {
-     "count": 1,
-     "name": "len",
-     "offset": 4,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 3,
-     "name": "pad0",
-     "offset": 5,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 136,
-     "name": "record",
-     "offset": 8,
-     "type": "u8",
-     "unit": "1"
-    }
-   ],
-   "id": 1081,
-   "kind": "bus",
-   "name": "trk_profile_write",
-   "size": 144
-  },
-  {
-   "fields": [
-    {
      "count": 24,
      "name": "record",
      "offset": 0,
@@ -4970,21 +4986,6 @@ const TABLE = {
    "fields": [
     {
      "count": 1,
-     "name": "ticket",
-     "offset": 0,
-     "type": "u32",
-     "unit": "1"
-    }
-   ],
-   "id": 1041,
-   "kind": "bus",
-   "name": "trk_unlock_request",
-   "size": 4
-  },
-  {
-   "fields": [
-    {
-     "count": 1,
      "name": "log_id",
      "offset": 0,
      "type": "u32",
@@ -5037,54 +5038,6 @@ const TABLE = {
    "id": 1069,
    "kind": "bus",
    "name": "usb_log_request",
-   "size": 12
-  },
-  {
-   "fields": [
-    {
-     "count": 1,
-     "name": "ticket",
-     "offset": 0,
-     "type": "u32",
-     "unit": "1"
-    },
-    {
-     "count": 1,
-     "name": "log_id",
-     "offset": 4,
-     "type": "u32",
-     "unit": "1"
-    },
-    {
-     "count": 1,
-     "enum": {
-      "delete": 2,
-      "mark_copied": 1
-     },
-     "name": "op",
-     "offset": 8,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 1,
-     "enum_ref": "log_verdict",
-     "name": "verdict",
-     "offset": 9,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 2,
-     "name": "pad0",
-     "offset": 10,
-     "type": "u8",
-     "unit": "1"
-    }
-   ],
-   "id": 1092,
-   "kind": "bus",
-   "name": "usb_log_verdict",
    "size": 12
   },
   {
@@ -5272,7 +5225,7 @@ const TABLE = {
       "unit": "1"
      },
      {
-      "const": 2670376357,
+      "const": 1178108691,
       "count": 1,
       "fingerprint": true,
       "name": "fingerprint",
@@ -5584,8 +5537,9 @@ const TABLE = {
   "baro_sample": 260,
   "ble_command_outcome": 1067,
   "ble_log_request": 1068,
-  "ble_log_verdict": 1090,
+  "ble_profile_write": 1081,
   "ble_state": 1066,
+  "ble_unlock_request": 1041,
   "boot_report": 1084,
   "boot_restore": 1074,
   "clock_offset": 519,
@@ -5680,15 +5634,13 @@ const TABLE = {
   "trk_event": 1037,
   "trk_health": 1029,
   "trk_last_command": 1054,
+  "trk_log_verdict": 1090,
   "trk_nav": 1052,
   "trk_power": 1028,
   "trk_profile": 1303,
-  "trk_profile_write": 1081,
   "trk_restart": 1056,
   "trk_unlock_answer": 1082,
-  "trk_unlock_request": 1041,
   "usb_log_request": 1069,
-  "usb_log_verdict": 1092,
   "usb_profile_write": 1093,
   "usb_state": 1089,
   "usb_unlock_request": 1070,
@@ -5698,7 +5650,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 46501,
+     "const": 33555,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6008,7 +5960,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 46501,
+     "const": 33555,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6105,7 +6057,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 2670376357,
+     "const": 1178108691,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6137,8 +6089,7 @@ const TABLE = {
     },
     {
      "count": 1,
-     "enum_ref": "retrieval_step",
-     "name": "retrieval_step",
+     "name": "pad1",
      "offset": 17,
      "type": "u8",
      "unit": "1"
@@ -6700,7 +6651,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 2670376357,
+     "const": 1178108691,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -7040,7 +6991,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 2670376357,
+     "const": 1178108691,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -7450,7 +7401,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 2670376357,
+     "const": 1178108691,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
