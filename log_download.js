@@ -97,13 +97,9 @@
         sizeBytes: m.size_bytes[i],
         startUs: m.start_t_us[i],
         open: (m.log_flags[i] & LOG_FLAG.open) !== 0,
-        gpsTime: (m.log_flags[i] & LOG_FLAG.gps_time) !== 0,
         flight: (m.log_flags[i] & LOG_FLAG.flight) !== 0,
         copied: (m.log_flags[i] & LOG_FLAG.copied) !== 0,
-        // this firmware's format or another (older or later): only this firmware's is read, so only that one
-        // downloads (storage.md, The log, Formats)
         format: m.log_flags[i] & LOG_FLAG.other_format ? "other" : "this",
-        closeReason: m.close_reason[i],
       });
     }
     return {
@@ -267,7 +263,7 @@
   // The last send's refusals as the reasons the page shows (proto/trk_ble_status.yaml send). A refused send is not a
   // stall: the page does not ask again. The other values are how a send stands, not reasons, so they have no text here.
   const SEND_REFUSAL = {};
-  SEND_REFUSAL[SEND.refused] = "download refused: the Tracker sends logs only in Safe or in Retrieval, and only in a format it reads";
+  SEND_REFUSAL[SEND.refused] = "download refused: the Tracker sends logs only in Safe or in Retrieval";
   SEND_REFUSAL[SEND.cant_read] = "the Tracker can't read this log from there: it isn't listed, the byte is past its end, " +
     "or a record is damaged; the Tracker's text log says which";
   function statusReasons(send) {
@@ -328,18 +324,12 @@
     return "Forget every other phone paired with the Tracker? This phone stays paired; the others need the PIN again. " +
       "The ground station's phones are not changed.";
   }
-  // Why a closed log closed: a close_reason code (proto/log_record.yaml), the reason byte of its close mark. Its words
-  // are the enum's name, so a reason the proto adds is worded with no edit here; a code with no name shows as its
-  // number, so a build that adds a reason never breaks the row (#844, #1076). not_given says only "closed".
-  const CLOSE_REASON = C.TABLE.enums.close_reason.values;
-  function closeText(code) {
-    if (code === CLOSE_REASON.not_given) return "closed";
-    const name = Object.keys(CLOSE_REASON).find(function (k) { return CLOSE_REASON[k] === code; });
-    return "closed: " + (name ? name.replace(/_/g, " ") : "reason " + code);
+  function closeText() {
+    return "closed";
   }
-  // A log in another or unknown format: listed but not read here (storage.md, The log, Formats).
+  // A log in another format downloads like any other; its row names the format (storage.md, Formats).
   function formatText(l) {
-    if (l.format === "other") return "another format: load firmware that can read it";
+    if (l.format === "other") return "another format";
     return "";
   }
 
@@ -757,25 +747,15 @@
     });
     return out;
   };
-
-  // The offload name in a log (proto/log_record.yaml, log_name), the last one that holds: 1..46 bytes from
-  // the file-name set. The page saves the file under it, so a byte outside the set refuses the name.
-  const LOG_NAME_MAX = C.TABLE.log.types.find(function (t) { return t.name === "log_name"; })
-    .fields.find(function (f) { return f.name === "name"; }).count;
-  function nameChar(c) {
-    return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 45 || c === 95;
-  }
-  function nameOf(records) {
-    let found = "";
-    records.forEach(function (r) {
-      if (r.name !== "log_name" || !r.values) return;
-      const n = r.values.name_len;
-      if (n < 1 || n > LOG_NAME_MAX) return;
-      const chars = r.values.name.slice(0, n);
-      if (chars.every(nameChar)) found = String.fromCharCode.apply(null, chars);
-    });
-    return found;
-  }
+  // Drop the copy from byte `at` on, so the next send can replace a sector the open log may have rewritten.
+  Receiver.prototype.rewind = function (at) {
+    if (at >= this.offset) return;
+    const keep = this.bytes().subarray(0, at);
+    this.parts = keep.length ? [keep] : [];
+    this.offset = at;
+    this.done = false;
+    this.whole = false;
+  };
 
   // The flight review page's address for a log held in this page's memory (a blob: address).
   function reviewAddress(blobUrl) {
@@ -813,7 +793,11 @@
   // model. M: the generated codec (proto/gen/htg4_msg.js), the browser's HTG4Msg by default.
   function startInLog(bytes, M) {
     if (!bytes || bytes.length === 0) return null;
-    return startOf(readCopy(bytes, M).records);
+    try {
+      return startOf(readCopy(bytes, M).records);
+    } catch (e) {
+      return null;
+    }
   }
   // The records of the page's copy of a log, and other: the fingerprint it was written under when that is another
   // protocol's, else null. The page reads none of such a log's records, but it still sends and saves; the page for
@@ -821,7 +805,8 @@
   function readCopy(bytes, M) {
     if (!bytes || bytes.length === 0) return { records: [], other: null };
     try {
-      return { records: codec(M).decodeLog(bytes).records, other: null };
+      const dec = codec(M);
+      return { records: (dec.decodeLogFile || dec.decodeLog)(bytes).records, other: null };
     } catch (e) {
       if (e.fingerprint === undefined) throw e;
       return { records: [], other: e.fingerprint >>> 0 };
@@ -832,7 +817,7 @@
     let model = null;
     for (const r of records) {
       if (start === null) {
-        if (r.name === "flight_header") start = r.t_us;
+        if (r.t_us !== undefined) start = r.t_us;
         continue;
       }
       if (r.name === "marker" && r.values && r.values.kind === MARKER_REBOOT) break;
@@ -844,22 +829,37 @@
     return start + BigInt(model.gps_offset_us) + drift;
   }
 
+  // boot-NNNNNN from the log's first boot note (storage.md, Log download; WEB.md, Time).
+  function bootName(records) {
+    const note = records.find(function (r) { return r.name === "boot_report" && r.values && r.values.boot; });
+    if (!note) return "";
+    return "boot-" + String(note.values.boot).padStart(6, "0");
+  }
+
   // The saved file's name (#621; DESIGN.md, Time: the page is the one place GPS time
   // becomes UTC). The log's GPS start, read from the copy (startInLog), gives YYYYMMDD-HHMMSSZ-<board>.
   // A copy with no start keeps the name the board wrote when the log opened (boot-NNNNNN-<board>), and
   // without that the log id. M: the generated codec, the browser's HTG4Msg by default.
-  function fileName(logId, bytes, M) {
-    const records = readCopy(bytes, M).records;
-    const named = nameOf(records);
+  function boardId(name) {
+    return name === "HTG4-TRK" ? "ht-g4" : "xiao-s3-wio";
+  }
+  function fileName(logId, bytes, M, board) {
+    let records = [];
+    try {
+      records = readCopy(bytes, M).records;
+    } catch (e) {
+      records = [];
+    }
+    const named = bootName(records);
     const us = startOf(records);
-    const board = /^boot-\d+-(.+?)(-\d+)?$/.exec(named);
-    if (us !== null && board) {
+    const id = board || "xiao-s3-wio";
+    if (us !== null) {
       const d = new Date(GPS_EPOCH_MS + Number(us / US_PER_MS) - FL.leapS(records) * 1000);
       const p = function (n, w) { return String(n).padStart(w, "0"); };
       return p(d.getUTCFullYear(), 4) + p(d.getUTCMonth() + 1, 2) + p(d.getUTCDate(), 2) + "-" + p(d.getUTCHours(), 2) +
-        p(d.getUTCMinutes(), 2) + p(d.getUTCSeconds(), 2) + "Z-" + board[1] + ".bin";
+        p(d.getUTCMinutes(), 2) + p(d.getUTCSeconds(), 2) + "Z-" + id + ".bin";
     }
-    if (named) return named + ".bin";
+    if (named) return named + "-" + id + ".bin";
     let hex = (logId >>> 0).toString(16);
     while (hex.length < 8) hex = "0" + hex;
     return "htg4-log-" + hex + ".bin";
@@ -876,6 +876,7 @@
     this.timeZone = opts && opts.timeZone;
     this.locale = opts && opts.locale;
     this.msg = opts && opts.msg; // the generated codec, for a start read from the copy (startInLog)
+    this.board = (opts && opts.board) || "xiao-s3-wio";
     this.starts = {}; // log id -> {offset, us, leap}: the start and leap seconds read from the copy at that many bytes
     this.status = null;
     this.up = false; // the Tracker answered the status read on this connection
@@ -1077,10 +1078,10 @@
     return { op: OP.send, logId: r.logId, offset: r.offset, ask: this.askNo };
   };
   // Send log X from byte N: from the start, or from where the page's copy stopped (resume after a drop).
-  // Returns the command to write, or null. A log in another or unknown format isn't read here.
+  // Returns the command to write, or null. A log in another format downloads like any other.
   Session.prototype.download = function (logId) {
     const l = this.entry(logId);
-    if (!l || l.format !== "this") return null;
+    if (!l) return null;
     // Another phone's send is already running: this page does not start a second one (#1514).
     if (this.status && this.status.send === SEND.sending && !this.asked) {
       this.say("another download is running");
@@ -1095,7 +1096,12 @@
       delete this.starts[logId];
       r = null;
     }
-    if (!r) r = this.copies[logId] = new Receiver(logId, l.sizeBytes, { startUs: l.startUs, gpsTime: l.gpsTime });
+    if (!r) r = this.copies[logId] = new Receiver(logId, l.sizeBytes, { startUs: l.startUs });
+    // An open log's listed size is whole sectors. Records can land in the last sector without the size moving, so
+    // Download the rest re-reads that sector (storage.md, Log download; WEB.md, Tracker section).
+    if (l.open && r.done && r.offset > 0 && l.sizeBytes <= r.offset) {
+      r.rewind(l.sizeBytes > 4096 ? l.sizeBytes - 4096 : 0);
+    }
     this.note = "";
     this.retried = -1;
     return this.ask(r);
@@ -1207,7 +1213,12 @@
     if (!r || r.offset === 0) return null;
     const seen = this.starts[logId];
     if (seen && seen.offset === r.offset) return seen;
-    const read = readCopy(r.bytes(), this.msg);
+    let read;
+    try {
+      read = readCopy(r.bytes(), this.msg);
+    } catch (e) {
+      read = { records: [], other: null };
+    }
     return (this.starts[logId] = { offset: r.offset, us: startOf(read.records), leap: FL.leapS(read.records), other: read.other });
   };
   // A log's start: GPS time shown in the phone's local time once the rocket had a fix, otherwise time
@@ -1215,28 +1226,29 @@
   // its copy after download (#592).
   Session.prototype.startText = function (l, nowMs) {
     let us = l.startUs;
-    let gps = l.gpsTime;
-    // The copy is read for the start when the list has none, and for its leap seconds once it is whole.
-    const copy = us === 0n || this.checked(l.logId) ? this.copyTime(l.logId) : null;
+    // Listed start is board time. The copy, once held, gives the GPS start (WEB.md, Time).
+    const copy = this.checked(l.logId) || us === 0n ? this.copyTime(l.logId) : null;
     if (copy && copy.other !== null) {
       return "the copy is from protocol " + copy.other.toString(16).padStart(8, "0") + ": View flight links the page that reads it";
     }
+    if (copy && copy.us !== null) {
+      us = copy.us;
+      const ms = Number(us / US_PER_MS);
+      const utc = GPS_EPOCH_MS + ms - (copy.leap || FL.LEAP_S) * 1000;
+      const day = { year: "numeric", month: "numeric", day: "numeric", timeZone: this.timeZone };
+      const same = new Intl.DateTimeFormat(this.locale, day).format(utc) === new Intl.DateTimeFormat(this.locale, day).format(nowMs);
+      const o = { hour: "numeric", minute: "2-digit", timeZoneName: "short", timeZone: this.timeZone };
+      if (!same) {
+        o.month = "short";
+        o.day = "numeric";
+      }
+      return "started " + new Intl.DateTimeFormat(this.locale, o).format(utc);
+    }
     if (us === 0n) {
-      us = copy && copy.us;
-      if (us === null) return this.checked(l.logId) ? "start time not in the log: no GPS time before the reboot" : "start time after download";
-      gps = true;
+      return this.checked(l.logId) ? "start time not in the log: no GPS time before the reboot" : "start time after download";
     }
     const ms = Number(us / US_PER_MS);
-    if (!gps) return "started " + Math.round(ms / 60000) + " min after boot";
-    const utc = GPS_EPOCH_MS + ms - (copy ? copy.leap : FL.LEAP_S) * 1000;
-    const day = { year: "numeric", month: "numeric", day: "numeric", timeZone: this.timeZone };
-    const same = new Intl.DateTimeFormat(this.locale, day).format(utc) === new Intl.DateTimeFormat(this.locale, day).format(nowMs);
-    const o = { hour: "numeric", minute: "2-digit", timeZoneName: "short", timeZone: this.timeZone };
-    if (!same) {
-      o.month = "short";
-      o.day = "numeric";
-    }
-    return "started " + new Intl.DateTimeFormat(this.locale, o).format(utc);
+    return "started " + Math.round(ms / 60000) + " min after boot";
   };
   Session.prototype.copyText = function (logId) {
     const r = this.copies[logId];
@@ -1402,15 +1414,17 @@
       const foreign = formatText(l);
       const label = !r || !r.offset ? "Download" : r.done ? "Download the rest" : "Resume from " + sizeText(r.offset);
       // A snapshot of an open log that has not grown past it has nothing more to fetch yet.
-      const more = !r || !r.done || !l.open || l.sizeBytes > r.offset;
-      let acts = busy ? btn("stop", l.logId, "Stop") : foreign || (r && self.checked(l.logId)) || !more ? "" : btn("download", l.logId, label);
+      // An open log's listed size is whole sectors, so more records can land in the last sector without the size
+      // moving. A closed log grows only if its size does.
+      const more = !r || !r.done || l.open || l.sizeBytes > r.offset;
+      let acts = busy ? btn("stop", l.logId, "Stop") : (r && self.checked(l.logId)) || !more ? "" : btn("download", l.logId, label);
       if (r && r.offset) acts += btn("save", l.logId, "Save file") + btn("view", l.logId, "View flight");
       if (self.canMarkCopied(l.logId)) acts += btn("copied", l.logId, "Mark copied");
       if (self.canDelete(l.logId)) acts += btn("delete", l.logId, "Delete Log " + l.logId + " (oldest)", "refuse");
       const named = i === 0 && st.first === 0 ? ", newest" : i === last ? ", oldest" : "";
       // One line of what the Tracker says, one of what this phone holds; the format and storage's answer only when
       // they say something.
-      const says = [l.open ? "open, still being written" : closeText(l.closeReason), sizeText(l.sizeBytes),
+      const says = [l.open ? "open, still being written" : closeText(), sizeText(l.sizeBytes),
         l.flight ? "flight" : "no launch", l.copied ? "copied" : "not copied"].join(" · ");
       const line = esc("Log " + l.logId + named + " · " + says);
       return self.part("log-" + l.logId, line,
@@ -1498,6 +1512,7 @@
         if (!up && hold && beenUp && session.asked) resume = session.asked;
         session.setLink(up, text, link);
         session.overCable = !!(up && tracker.dev && tracker.dev.cable);
+        if (up && tracker.dev) session.board = boardId(tracker.dev.cable ? DEVICE_NAME : tracker.dev.name);
         room();
         if (more.onTracker) more.onTracker(session);
         if (onLink) onLink(up);
@@ -1598,7 +1613,7 @@
         const r = session.copies[id];
         if (!r) return;
         if (act === "save") {
-          saveFile(fileName(id, r.bytes(), session.msg), r.bytes());
+          saveFile(fileName(id, r.bytes(), session.msg, session.board), r.bytes());
           session.markSaved(id);
         } else {
           // The flight review page reads the bytes from this page's memory; nothing is stored or uploaded.

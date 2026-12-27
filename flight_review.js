@@ -369,7 +369,7 @@
     valid_command: "Commands", trk_command_outcome: "Command answers", text_line: "Text lines",
     time_model: "Time model updates", marker: "Marks", trk_restart: "Restart records", trk_decision: "Flight decisions",
     logger_health: "Logger health", log_density: "Logging density", retrieval_profile: "Retrieval profile",
-    flight_header: "Log header", log_name: "Log name", gps_week: "GPS week", gps_health: "GPS health", baro_health: "Barometer health",
+    gps_week: "GPS week", gps_health: "GPS health", baro_health: "Barometer health",
     health_board: "Health facts", power_level: "Power level", link_stats: "Link statistics", boot_report: "Boot notes" };
 
   function fit(cv) {
@@ -705,13 +705,8 @@
     note.textContent = prefix + err.message + (suffix || "");
   }
 
-  // A close with a reason shows its close_reason name in words (power on, new load), or its number when the
-  // name is unknown; reason 0 stays "Log closed". The Bench list words it the same way (#1076).
   function markText(m) {
-    if (m.kind === "close") {
-      return m.reason ? "Log closed: " + m.reason.replace(/_/g, " ") : "Log closed";
-    }
-    return { open: "Log opened", reboot: "Restart, log resumed", unlock: "Unlocked: back in Safe, log still open" }[m.kind] ||
+    return { reboot: "Restart, log resumed", unlock: "Unlocked: back in Safe, log still open" }[m.kind] ||
       m.kind;
   }
 

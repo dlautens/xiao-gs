@@ -2,7 +2,7 @@
  * Records are read with the generated codec (proto/gen/htg4_msg.js, decodeLog); this file only
  * decides what each record means for the picture. It reads the bus-topic records the logger
  * records (trk_nav, trk_baro, gps_pvt, reported_state, trk_event, valid_command, time_model) and the
- * log's own marks, header, name and text lines. trk_nav's height is already above the pad (nav owns the pad,
+ * log's own marks and text lines. The index entry carries the build ID. trk_nav's height is already above the pad (nav owns the pad,
  * tracker/navigation.md), so the picture draws it as it is; the barometer and GPS heights take their zero from
  * nav's saved pad reference (nav_pad). The pad's true-altitude 1-sigma and whether that altitude was measured
  * on the ground go with that reference, for GPS apogee. Each GPS fix keeps its vertical accuracy, also for GPS apogee.
@@ -39,7 +39,14 @@
 
   function build(bytes, M) {
     M = M || root.HTG4Msg;
-    const log = M.decodeLog(bytes), recs = log.records;
+    let log;
+    try {
+      log = M.decodeLogFile ? M.decodeLogFile(bytes) : M.decodeLog(bytes);
+    } catch (e) {
+      if (e.fingerprint !== undefined) throw e;
+      throw new Error("This file holds no flight log records.");
+    }
+    const recs = log.records;
     if (!recs.length) throw new Error("This file holds no flight log records.");
     const T = M.TABLE;
     const bus = function (name) { return T.layouts.find(function (l) { return l.name === name; }); };
@@ -119,6 +126,10 @@
     let meta = { demo: false, sim: false, name: "", logId: null, board: "", build: "", launchUtcMs: null,
       bytes: bytes.length, skippedBytes: log.skipped, restarts: reboots.length, navFromBaro: false, noLaunch: false,
       navFrame: null };
+    if (log.entry) {
+      meta.build = buildIdText(log.entry.build_id);
+      meta.sim = ((log.entry.marks >> 4) & 1) === 0;
+    }
     let oldMarks = [], oldStates = [], tFirst = null, tLast = null;
     const L = { nav: bus("trk_nav"), baro: bus("trk_baro"), gps: bus("gps_pvt"), st: bus("reported_state"), ev: bus("trk_event"),
       cmd: bus("valid_command"), out: bus("trk_command_outcome"), mark: logType("marker"), dec: bus("trk_decision"), pad: bus("nav_pad") };
@@ -133,11 +144,6 @@
       tLast = t;
       if (!v) return;
       switch (r.name) {
-        case "flight_header":
-          meta.logId = v.log_id; meta.sim = v.sim_bit === 1; meta.build = buildIdText(v.build_id);
-          if (!marks.some(function (m) { return m.kind === "open"; })) marks.push({ t: t, kind: "open" });
-          break;
-        case "log_name": meta.name = ascii(v.name.slice(0, v.name_len)); break;
         case "trk_nav": {
           if (!bit(L.nav, "valid", v.valid, "alt")) break;
           nav.t.push(t); nav.alt.push(v.height_m);
@@ -166,15 +172,13 @@
         case "trk_event": {
           const kind = en(L.ev, "event", v.event);
           if (!kind || kind === "none") break;
-          const e = { t: timeOf(v.event_t_us), kind: kind };
+          const e = { t: timeOf(v.event_t_us, restartOf[i]), kind: kind };
           if (kind === "apogee") e.alt = v.peak_alt_m;
           if (!events.some(function (x) { return x.kind === kind; })) events.push(e);
           break;
         }
         case "marker": {
-          // The close_reason name; a code with no name keeps its number, as the Bench list shows it (#1076).
-          const reason = v.reason ? en(L.mark, "reason", v.reason) || "reason " + v.reason : "";
-          oldMarks.push({ t: t, kind: en(L.mark, "kind", v.kind), reason: reason });
+          oldMarks.push({ t: t, kind: en(L.mark, "kind", v.kind) });
           break;
         }
         case "valid_command": {
@@ -210,8 +214,6 @@
         if (!events.some(function (e) { return e.kind === m.kind; })) events.push({ t: m.t, kind: m.kind });
       } else if (m.kind === "reboot") {
         marks.push(m);
-      } else if (m.kind === "close") {
-        marks.push({ t: m.t, kind: "close", reason: m.reason || "" });
       } else if (m.kind === "unlock") {
         marks.push({ t: m.t, kind: "unlock" }); // back in Safe; the log goes on until the power goes off
       }

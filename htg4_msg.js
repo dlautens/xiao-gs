@@ -30,15 +30,6 @@ const TABLE = {
   }
  },
  "enums": {
-  "close_reason": {
-   "doc": "Why a log closed: the reason byte of its close mark (marker reason), and each listed log's close_reason in the Bluetooth status (trk_ble_status). The page words a reason from its name here; a code with no name shows as its number (#841, #1076). 0 for every mark that closes nothing. new_load and power_on: a power-up whose last restart record said pad Safe closed the log an earlier power-up left open (storage.md, The log).",
-   "type": "u8",
-   "values": {
-    "new_load": 1,
-    "not_given": 0,
-    "power_on": 2
-   }
-  },
   "cmd_code_rule": {
    "doc": "The ground station's rule for a command's code (lora_uplink_cmd.code): zero means the request's code must be 0; any takes whatever the page sends (the rocket judges it).",
    "type": "u8",
@@ -644,7 +635,7 @@ const TABLE = {
    }
   }
  },
- "fingerprint": 1620241088,
+ "fingerprint": 2670376357,
  "frame": [
   {
    "bytes": {
@@ -3113,11 +3104,10 @@ const TABLE = {
     },
     {
      "bits": {
-      "copied": 3,
-      "flight": 2,
-      "gps_time": 1,
+      "copied": 2,
+      "flight": 1,
       "open": 0,
-      "other_format": 4
+      "other_format": 3
      },
      "count": 8,
      "name": "log_flags",
@@ -3126,37 +3116,30 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "count": 8,
-     "name": "close_reason",
+     "count": 1,
+     "name": "count",
      "offset": 140,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
-     "name": "count",
-     "offset": 148,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 1,
      "name": "first",
-     "offset": 149,
+     "offset": 141,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
      "name": "older",
-     "offset": 150,
+     "offset": 142,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
      "name": "pad0",
-     "offset": 151,
+     "offset": 143,
      "type": "u8",
      "unit": "1"
     }
@@ -3164,7 +3147,7 @@ const TABLE = {
    "id": 1094,
    "kind": "bus",
    "name": "log_list",
-   "size": 152
+   "size": 144
   },
   {
    "fields": [
@@ -3357,16 +3340,16 @@ const TABLE = {
     },
     {
      "count": 1,
-     "name": "logs",
+     "name": "pad0",
      "offset": 61,
      "type": "u8",
      "unit": "1"
     },
     {
-     "count": 2,
-     "name": "pad0",
+     "count": 1,
+     "name": "logs",
      "offset": 62,
-     "type": "u8",
+     "type": "u16",
      "unit": "1"
     }
    ],
@@ -5257,6 +5240,118 @@ const TABLE = {
   "type_bytes": 1
  },
  "log": {
+  "container": {
+   "index_entry": {
+    "fields": [
+     {
+      "count": 1,
+      "name": "first_sector",
+      "offset": 0,
+      "type": "u16",
+      "unit": "1"
+     },
+     {
+      "count": 1,
+      "name": "format",
+      "offset": 2,
+      "type": "u8",
+      "unit": "1"
+     },
+     {
+      "bits": {
+       "flight": 1,
+       "not_closed": 3,
+       "not_copied": 2,
+       "not_deleted": 0,
+       "not_sim": 4
+      },
+      "count": 1,
+      "name": "marks",
+      "offset": 3,
+      "type": "u8",
+      "unit": "1"
+     },
+     {
+      "const": 2670376357,
+      "count": 1,
+      "fingerprint": true,
+      "name": "fingerprint",
+      "offset": 4,
+      "type": "u32",
+      "unit": "1"
+     },
+     {
+      "count": 1,
+      "name": "build_id",
+      "offset": 8,
+      "type": "u32",
+      "unit": "1"
+     },
+     {
+      "count": 1,
+      "name": "boot_verdict",
+      "offset": 12,
+      "type": "u8",
+      "unit": "1"
+     },
+     {
+      "count": 1,
+      "name": "pad0",
+      "offset": 13,
+      "type": "u8",
+      "unit": "1"
+     },
+     {
+      "count": 1,
+      "name": "check",
+      "offset": 14,
+      "type": "u16",
+      "unit": "1"
+     }
+    ],
+    "size": 16
+   },
+   "sector_head": {
+    "fields": [
+     {
+      "count": 1,
+      "name": "back_restart",
+      "offset": 0,
+      "type": "u16",
+      "unit": "1"
+     },
+     {
+      "count": 1,
+      "name": "back_fix",
+      "offset": 2,
+      "type": "u16",
+      "unit": "1"
+     },
+     {
+      "count": 6,
+      "name": "time",
+      "offset": 4,
+      "type": "u8",
+      "unit": "us"
+     },
+     {
+      "count": 1,
+      "name": "carry",
+      "offset": 10,
+      "type": "u16",
+      "unit": "1"
+     },
+     {
+      "count": 1,
+      "name": "check",
+      "offset": 12,
+      "type": "u16",
+      "unit": "1"
+     }
+    ],
+    "size": 14
+   }
+  },
   "head": {
    "fields": [
     {
@@ -5313,68 +5408,6 @@ const TABLE = {
   "max_payload": 1024,
   "types": [
    {
-    "fields": [
-     {
-      "const": 1620241088,
-      "count": 1,
-      "fingerprint": true,
-      "name": "fingerprint",
-      "offset": 0,
-      "type": "u32",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "name": "log_id",
-      "offset": 4,
-      "type": "u32",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "name": "build_id",
-      "offset": 8,
-      "type": "u32",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "enum": {
-       "flight": 0,
-       "sim": 1
-      },
-      "name": "sim_bit",
-      "offset": 12,
-      "type": "u8",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "name": "header_flags",
-      "offset": 13,
-      "type": "u8",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "name": "log_format",
-      "offset": 14,
-      "type": "u8",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "name": "boot_verdict",
-      "offset": 15,
-      "type": "u8",
-      "unit": "1"
-     }
-    ],
-    "name": "flight_header",
-    "size": 16,
-    "type": 2
-   },
-   {
     "name": "link_bulk",
     "type": 4
    },
@@ -5385,7 +5418,6 @@ const TABLE = {
       "enum": {
        "apogee": 7,
        "arm": 1,
-       "close": 5,
        "landing": 8,
        "launch": 2,
        "reboot": 3,
@@ -5398,18 +5430,10 @@ const TABLE = {
       "unit": "1"
      },
      {
-      "count": 1,
-      "enum_ref": "close_reason",
-      "name": "reason",
+      "count": 3,
+      "name": "pad0",
       "offset": 1,
       "type": "u8",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "name": "pad0",
-      "offset": 2,
-      "type": "u16",
       "unit": "1"
      }
     ],
@@ -5470,38 +5494,6 @@ const TABLE = {
     "fields": [
      {
       "count": 1,
-      "enum": {
-       "boot": 0,
-       "fix": 1
-      },
-      "name": "kind",
-      "offset": 0,
-      "type": "u8",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "name": "name_len",
-      "offset": 1,
-      "type": "u8",
-      "unit": "1"
-     },
-     {
-      "count": 46,
-      "name": "name",
-      "offset": 2,
-      "type": "u8",
-      "unit": "1"
-     }
-    ],
-    "name": "log_name",
-    "size": 48,
-    "type": 11
-   },
-   {
-    "fields": [
-     {
-      "count": 1,
       "name": "channel",
       "offset": 0,
       "type": "u8",
@@ -5534,66 +5526,6 @@ const TABLE = {
     "name": "ematch_test",
     "size": 4,
     "type": 12
-   },
-   {
-    "fields": [
-     {
-      "count": 1,
-      "name": "seq",
-      "offset": 0,
-      "type": "u32",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "name": "log_id",
-      "offset": 4,
-      "type": "u32",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "name": "log_format",
-      "offset": 8,
-      "type": "u8",
-      "unit": "1"
-     },
-     {
-      "bits": {
-       "first": 0,
-       "wake": 1
-      },
-      "count": 1,
-      "name": "head_flags",
-      "offset": 9,
-      "type": "u8",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "name": "back_restart",
-      "offset": 10,
-      "type": "u16",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "name": "back_fix",
-      "offset": 12,
-      "type": "u16",
-      "unit": "1"
-     },
-     {
-      "count": 1,
-      "name": "prev_bytes",
-      "offset": 14,
-      "type": "u16",
-      "unit": "1"
-     }
-    ],
-    "name": "sector_head",
-    "size": 16,
-    "type": 16
    },
    {
     "fields": [
@@ -5766,7 +5698,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 60096,
+     "const": 46501,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6076,7 +6008,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 60096,
+     "const": 46501,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6173,7 +6105,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1620241088,
+     "const": 2670376357,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6756,11 +6688,10 @@ const TABLE = {
     },
     {
      "bits": {
-      "copied": 3,
-      "flight": 2,
-      "gps_time": 1,
+      "copied": 2,
+      "flight": 1,
       "open": 0,
-      "other_format": 4
+      "other_format": 3
      },
      "count": 8,
      "name": "log_flags",
@@ -6769,39 +6700,32 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "count": 8,
-     "name": "close_reason",
-     "offset": 152,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "const": 1620241088,
+     "const": 2670376357,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
-     "offset": 160,
+     "offset": 152,
      "type": "u32",
      "unit": "1"
     },
     {
      "count": 1,
      "name": "oldest_id",
-     "offset": 164,
+     "offset": 156,
      "type": "u32",
      "unit": "1"
     },
     {
      "count": 1,
      "name": "ask",
-     "offset": 168,
+     "offset": 160,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 7,
      "name": "pad0",
-     "offset": 169,
+     "offset": 161,
      "type": "u8",
      "unit": "1"
     }
@@ -6809,7 +6733,7 @@ const TABLE = {
    "id": 1295,
    "kind": "wire",
    "name": "trk_ble_status",
-   "size": 176
+   "size": 168
   },
   {
    "fields": [
@@ -7116,7 +7040,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1620241088,
+     "const": 2670376357,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -7526,7 +7450,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1620241088,
+     "const": 2670376357,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -7746,13 +7670,6 @@ function decodeLog(bytes) {
         crc32(buf.subarray(i, end)) !== dv.getUint32(end, true)) { i++; skipped++; continue; }
     const head = decodeLayout(LOG_HEAD, buf.subarray(i, i + hs));
     const payload = buf.subarray(i + hs, end), found = logLayout(head.type);
-    if (found.name === "flight_header" && payload.length >= 4 && view(payload).getUint32(0, true) !== TABLE.fingerprint) {
-      const other = view(payload).getUint32(0, true);
-      const err = new DecodeError("log at " + i + " was written under protocol 0x" + other.toString(16) +
-        "; this page reads 0x" + TABLE.fingerprint.toString(16));
-      err.fingerprint = other;
-      throw err;
-    }
     let values = null;
     if (found.layout && payload.length >= found.layout.size) values = decodeLayout(found.layout, payload.subarray(0, found.layout.size));
     records.push({ offset: i, type: head.type, name: found.name, flags: head.flags, t_us: head.t_us, payload, values });
@@ -7850,6 +7767,76 @@ function enumAttr(enumName_, attr, code) {
 }
 function fieldOf(name, field) { return wireOf(name).fields.find((x) => x.name === field); }
 
-const HTG4Msg = { TABLE, DecodeError, decode, encode, decodeMsg, decodeWire, encodeWire, decodeFrame, encodeFrame, decodeLayout, encodeLayout, crc32, crc16, encodeLinkFrame, decodeLinkFrame, decodeLog, encodeLogRecord, bitNames, enumOf, enumName, enumAttr, fieldOf, partValue };
+// A downloaded log: the 16-byte index entry, then whole 4 KiB sectors (storage.md, Log download).
+// Assembles today's records, including ones that straddle a sector, and refuses another protocol.
+function decodeLogFile(bytes) {
+  const buf = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes.buffer || bytes, bytes.byteOffset || 0, bytes.byteLength);
+  const entryLay = TABLE.log.container && TABLE.log.container.index_entry;
+  const headLay = TABLE.log.container && TABLE.log.container.sector_head;
+  if (!entryLay || !headLay) throw new DecodeError("this codec has no log container");
+  if (buf.length < entryLay.size) throw new DecodeError("This file holds no flight log.");
+  const entry = decodeLayout({ name: "index_entry", size: entryLay.size, fields: entryLay.fields }, buf.subarray(0, entryLay.size));
+  const marksOff = entryLay.fields.find((f) => f.name === "marks").offset;
+  const checkOff = entryLay.fields.find((f) => f.name === "check").offset;
+  const checked = new Uint8Array(entryLay.size - 3);
+  let w = 0;
+  for (let i = 0; i < entryLay.size; i++) {
+    if (i === marksOff || i === checkOff || i === checkOff + 1) continue;
+    checked[w++] = buf[i];
+  }
+  if (crc16(checked) !== entry.check) throw new DecodeError("the log's index entry fails its check");
+  if ((entry.fingerprint >>> 0) !== (TABLE.fingerprint >>> 0)) {
+    const err = new DecodeError("log was written under protocol 0x" + (entry.fingerprint >>> 0).toString(16) +
+      "; this page reads 0x" + (TABLE.fingerprint >>> 0).toString(16));
+    err.fingerprint = entry.fingerprint >>> 0;
+    throw err;
+  }
+  const SECTOR = 4096, HEAD = headLay.size, stream = [];
+  let skipped = 0, carry = 0;
+  for (let at = entryLay.size; at + SECTOR <= buf.length; at += SECTOR) {
+    const sector = buf.subarray(at, at + SECTOR);
+    const headBytes = sector.subarray(0, HEAD);
+    let erased = true;
+    for (let i = 0; i < HEAD; i++) erased = erased && headBytes[i] === 0xFF;
+    if (erased) break;
+    const head = decodeLayout({ name: "sector_head", size: HEAD, fields: headLay.fields }, headBytes);
+    if (crc16(headBytes.subarray(0, HEAD - 2)) !== head.check) { skipped += SECTOR; carry = 0; continue; }
+    let i = HEAD + (head.carry || 0);
+    carry = head.carry || 0;
+    // A record may start with fewer than a whole header left in the sector (storage.md, Sectors and records).
+    while (i < SECTOR) {
+      const next = at + SECTOR;
+      const haveNext = next + SECTOR <= buf.length;
+      const byteAt = (off) => (i + off < SECTOR ? sector[i + off] : haveNext ? buf[next + HEAD + (i + off - SECTOR)] : 0xFF);
+      if (byteAt(0) === 0xFF && byteAt(1) === 0xFF) break;
+      const sync = byteAt(0) | (byteAt(1) << 8);
+      const len = byteAt(LOG_LEN.offset) | (byteAt(LOG_LEN.offset + 1) << 8);
+      const need = LOG_HEAD.size + len + 4;
+      if (sync !== LOG_SYNC.const || len > TABLE.log.max_payload) { i++; skipped++; continue; }
+      if (i + need > SECTOR && (!haveNext || HEAD + need - (SECTOR - i) > SECTOR)) break;
+      let rec;
+      if (i + need <= SECTOR) rec = sector.subarray(i, i + need);
+      else {
+        const rest = need - (SECTOR - i);
+        rec = new Uint8Array(need);
+        rec.set(sector.subarray(i), 0);
+        rec.set(buf.subarray(next + HEAD, next + HEAD + rest), SECTOR - i);
+      }
+      const end = LOG_HEAD.size + len;
+      if (crc32(rec.subarray(0, end)) !== view(rec).getUint32(end, true)) { i++; skipped++; continue; }
+      const decoded = decodeLog(rec);
+      if (decoded.records.length) {
+        const rec0 = decoded.records[0];
+        rec0.offset = at + i;
+        stream.push(rec0);
+      }
+      i += need;
+      if (i >= SECTOR) break;
+    }
+  }
+  return { records: stream, skipped, entry };
+}
+
+const HTG4Msg = { TABLE, DecodeError, decode, encode, decodeMsg, decodeWire, encodeWire, decodeFrame, encodeFrame, decodeLayout, encodeLayout, crc32, crc16, encodeLinkFrame, decodeLinkFrame, decodeLog, decodeLogFile, encodeLogRecord, bitNames, enumOf, enumName, enumAttr, fieldOf, partValue };
 if (typeof module !== "undefined" && module.exports) module.exports = HTG4Msg;
 if (typeof globalThis !== "undefined") globalThis.HTG4Msg = HTG4Msg;
