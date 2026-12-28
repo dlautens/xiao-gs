@@ -697,10 +697,10 @@
     this.onDrop.forEach(function (fn) { fn(); });
   };
 
+  const SECTOR_BYTES = 4096; // storage.md, Sectors and records: an open log is written in its last sector alone
   // The page's copy of one log. The Tracker's last mark ends a copy (done). The listed size is the room the log
-  // takes, a little more than the file, so it only bounds progress (channels.md, Transfer and resume; #1156). The
-  // end is the log's own (whole) when the log was closed as the send was asked; an open log sends a snapshot of what
-  // is written then, and Download again fetches the rest.
+  // takes, a little more than the file, so it only bounds progress (channels.md, Transfer and resume; #1156).
+  // An open log sends a snapshot of what is written then, and Download again fetches the rest.
   // The list's start of one log can move a little (a GPS time follows the Tracker's time fit) or change kind (board
   // time until the fit, GPS time after); a later log of the same id opened at another power-up, seconds or more apart.
   const START_SLACK_US = 1000000n;
@@ -717,8 +717,9 @@
     this.offset = 0;
     this.parts = [];
     this.done = false;
-    this.whole = false;
-    this.closedAsked = false; // the log was closed when the running send was asked
+    // The bytes that couldn't change when the last send was asked: all of a closed log, all but the last sector of an
+    // open one. The next send starts no later than this (Session.ask).
+    this.settled = 0;
     this.corrupt = false;
   }
 
@@ -731,10 +732,7 @@
     this.parts.push(new Uint8Array(chunk.payload));
     this.offset += chunk.payload.length;
     if (chunk.flags & CHUNK_FLAG.corrupt) this.corrupt = true;
-    if (chunk.flags & CHUNK_FLAG.last) {
-      this.done = true;
-      this.whole = this.closedAsked;
-    }
+    if (chunk.flags & CHUNK_FLAG.last) this.done = true;
     return { ok: true };
   };
 
@@ -747,14 +745,10 @@
     });
     return out;
   };
-  // Drop the copy from byte `at` on, so the next send can replace a sector the open log may have rewritten.
+  // Drop the copy from byte `at` on.
   Receiver.prototype.rewind = function (at) {
-    if (at >= this.offset) return;
-    const keep = this.bytes().subarray(0, at);
-    this.parts = keep.length ? [keep] : [];
+    this.parts = [this.bytes().subarray(0, at)];
     this.offset = at;
-    this.done = false;
-    this.whole = false;
   };
 
   // The flight review page's address for a log held in this page's memory (a blob: address).
@@ -892,7 +886,7 @@
     this.copies = {}; // log id -> Receiver
     this.saved = {}; // log id -> bytes saved to the phone
     this.asked = 0; // the log a send runs for, until the copy has the last mark, it is stopped or refused, or a send brings nothing
-    this.askedFrom = 0; // the copy's offset when that send was asked
+    this.askedFrom = 0; // how far the copy had got when that send was asked
     // The running send's ask number, 1 to 255, which the status echoes with how it ends. It starts at random, so two
     // phones' asks rarely share a number and a dropped ask shows another phone's send.
     this.askNo = Math.floor(Math.random() * 255);
@@ -1062,15 +1056,19 @@
     this.say("the Tracker's send of log " + r.logId + " ended with nothing new after byte " + r.offset + "; tap to ask again");
     return null;
   };
-  // One send of the copy's log from its last good byte. Whether the log is closed now says whether its last mark will
-  // be the log's own end or a snapshot's.
+  // One send of the copy's log from its last good byte, or from the start of a sector the Tracker may have written to
+  // since the copy read it (channels.md, Transfer and resume). What was saved or read from the dropped bytes goes too.
   Session.prototype.ask = function (r) {
     const l = this.entry(r.logId);
-    r.closedAsked = !!l && !l.open;
-    r.done = false;
-    r.whole = false;
     this.asked = r.logId;
     this.askedFrom = r.offset;
+    r.done = false;
+    if (r.offset > r.settled) {
+      r.rewind(r.settled);
+      delete this.saved[r.logId];
+      delete this.starts[r.logId];
+    }
+    if (l) r.settled = l.open ? Math.max(0, l.sizeBytes - SECTOR_BYTES) : Infinity;
     // A new number, never 0 and never the one the Tracker last named, so no status before this ask's can end it.
     const last = this.status ? this.status.ask : 0;
     this.askBefore = this.askNo;
@@ -1097,11 +1095,6 @@
       r = null;
     }
     if (!r) r = this.copies[logId] = new Receiver(logId, l.sizeBytes, { startUs: l.startUs });
-    // An open log's listed size is whole sectors. Records can land in the last sector without the size moving, so
-    // Download the rest re-reads that sector (storage.md, Log download; WEB.md, Tracker section).
-    if (l.open && r.done && r.offset > 0 && l.sizeBytes <= r.offset) {
-      r.rewind(l.sizeBytes > 4096 ? l.sizeBytes - 4096 : 0);
-    }
     this.note = "";
     this.retried = -1;
     return this.ask(r);
@@ -1153,7 +1146,8 @@
       return null;
     }
     // Once per good byte: the replaced send's later chunks fail the same way, and asking for each would end this ask.
-    if (this.retried === r.offset) return null;
+    // The new ask may start a little before that byte (ask).
+    if (r.offset <= this.retried) return null;
     this.retried = r.offset;
     this.say((chunk.err ? "dropped a chunk: " + chunk.err : "chunk " + got.reason) + " at byte " + r.offset + ", asking again from there");
     return this.ask(r);
@@ -1162,7 +1156,7 @@
   Session.prototype.checked = function (logId) {
     const l = this.entry(logId);
     const r = this.copies[logId];
-    return !!l && !!r && !l.open && r.done && r.whole;
+    return !!l && !!r && !l.open && r.done && r.settled === Infinity;
   };
   // Mark copied: sent by the page itself when a download ends in a full, checked copy of a closed log the Tracker
   // doesn't list as copied, and offered as a button when that one was refused or lost. An open log is never marked.
@@ -1413,11 +1407,8 @@
       const busy = self.asked === l.logId;
       const foreign = formatText(l);
       const label = !r || !r.offset ? "Download" : r.done ? "Download the rest" : "Resume from " + sizeText(r.offset);
-      // A snapshot of an open log that has not grown past it has nothing more to fetch yet.
-      // An open log's listed size is whole sectors, so more records can land in the last sector without the size
-      // moving. A closed log grows only if its size does.
-      const more = !r || !r.done || l.open || l.sizeBytes > r.offset;
-      let acts = busy ? btn("stop", l.logId, "Stop") : (r && self.checked(l.logId)) || !more ? "" : btn("download", l.logId, label);
+      // Until the copy is full: a log's last sector can fill, and the log close, without its listed size moving.
+      let acts = busy ? btn("stop", l.logId, "Stop") : self.checked(l.logId) ? "" : btn("download", l.logId, label);
       if (r && r.offset) acts += btn("save", l.logId, "Save file") + btn("view", l.logId, "View flight");
       if (self.canMarkCopied(l.logId)) acts += btn("copied", l.logId, "Mark copied");
       if (self.canDelete(l.logId)) acts += btn("delete", l.logId, "Delete Log " + l.logId + " (oldest)", "refuse");

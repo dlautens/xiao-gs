@@ -625,7 +625,7 @@ const TABLE = {
    }
   }
  },
- "fingerprint": 1178108691,
+ "fingerprint": 2342515912,
  "frame": [
   {
    "bytes": {
@@ -3713,39 +3713,6 @@ const TABLE = {
    "fields": [
     {
      "count": 1,
-     "enum": {
-      "off": 0,
-      "on": 1
-     },
-     "name": "rail",
-     "offset": 0,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 1,
-     "name": "pad0",
-     "offset": 1,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "count": 1,
-     "name": "pad1",
-     "offset": 2,
-     "type": "u16",
-     "unit": "1"
-    }
-   ],
-   "id": 1075,
-   "kind": "bus",
-   "name": "qwiic_request",
-   "size": 4
-  },
-  {
-   "fields": [
-    {
-     "count": 1,
      "name": "launch_t_us",
      "offset": 0,
      "type": "i64",
@@ -4731,35 +4698,13 @@ const TABLE = {
      "unit": "V"
     },
     {
-     "count": 1,
-     "name": "qwiic_a",
-     "offset": 16,
-     "type": "f32",
-     "unit": "A"
-    },
-    {
      "bits": {
       "pack_critical": 0,
-      "pack_warning": 2,
-      "qwiic_critical": 1,
-      "qwiic_warning": 3
+      "pack_warning": 1
      },
      "count": 1,
      "name": "alerts",
-     "offset": 20,
-     "type": "u8",
-     "unit": "1"
-    },
-    {
-     "bits": {
-      "buffer_on": 1,
-      "overcurrent": 2,
-      "rail_on": 0,
-      "ready": 3
-     },
-     "count": 1,
-     "name": "qwiic",
-     "offset": 21,
+     "offset": 16,
      "type": "u8",
      "unit": "1"
     },
@@ -4771,21 +4716,21 @@ const TABLE = {
       "wake": 2
      },
      "name": "cause",
-     "offset": 22,
+     "offset": 17,
      "type": "u8",
      "unit": "1"
     },
     {
      "count": 1,
      "name": "pad0",
-     "offset": 23,
-     "type": "u8",
+     "offset": 18,
+     "type": "u16",
      "unit": "1"
     },
     {
      "count": 1,
      "name": "fail_count",
-     "offset": 24,
+     "offset": 20,
      "type": "u32",
      "unit": "1"
     }
@@ -4793,7 +4738,7 @@ const TABLE = {
    "id": 1028,
    "kind": "bus",
    "name": "trk_power",
-   "size": 28
+   "size": 24
   },
   {
    "fields": [
@@ -5225,7 +5170,7 @@ const TABLE = {
       "unit": "1"
      },
      {
-      "const": 1178108691,
+      "const": 2342515912,
       "count": 1,
       "fingerprint": true,
       "name": "fingerprint",
@@ -5604,7 +5549,6 @@ const TABLE = {
   "power_state": 770,
   "pyro_cont": 771,
   "pyro_status": 769,
-  "qwiic_request": 1075,
   "reported_state": 1035,
   "restart_record": 1285,
   "retrieval_fix": 1088,
@@ -5650,7 +5594,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 33555,
+     "const": 62664,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -5960,7 +5904,7 @@ const TABLE = {
   {
    "fields": [
     {
-     "const": 33555,
+     "const": 62664,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6057,7 +6001,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1178108691,
+     "const": 2342515912,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6651,7 +6595,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1178108691,
+     "const": 2342515912,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -6991,7 +6935,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1178108691,
+     "const": 2342515912,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",
@@ -7401,7 +7345,7 @@ const TABLE = {
      "unit": "1"
     },
     {
-     "const": 1178108691,
+     "const": 2342515912,
      "count": 1,
      "fingerprint": true,
      "name": "fingerprint",

@@ -391,7 +391,7 @@
     ble_connected: "Bluetooth connected",
     fake_not_reported: "Faked parts not reported",
     fake_accel: "Accel faked",
-    fake_power: "Battery and expander faked",
+    fake_power: "Battery faked",
     fake_rtc: "Clock chip faked",
     fake_baro: "Barometer faked",
     fake_flash: "Log flash faked",
