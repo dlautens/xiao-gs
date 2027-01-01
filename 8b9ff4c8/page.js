@@ -40,7 +40,11 @@
   });
   // The Tracker: its own Bluetooth link, for the logs, the unlock and the flight profile, and its line at the top.
   let prof = null;
-  const trk = LogDownload.bind($("r-tracker"), function (up) { viewer.setTracker(up); if (prof) prof.draw(); draw(); },
+  const trk = LogDownload.bind($("r-tracker"), function (up) {
+    viewer.setTracker(up, trk.session.link === "foreign" ? trk.session.state : "");
+    if (prof) prof.draw();
+    draw();
+  },
     { onProfile: function (bytes, why) { if (prof) prof.onBytes(bytes, why); },
       onRoom: function (text) { viewer.setRoom(text); draw(); },
       onLine: function (html) { region("trkLine", html); },
@@ -108,6 +112,27 @@
     gs.request(intent).then(function (err) { viewer.sent(err); draw(); });
   });
 
+  // The page for no signal (WEB.md, With no signal): sw.js keeps the newest published build of this folder. The page
+  // shows which one it holds, and asks it to look once a minute until this page's own build is saved. A local copy ("dev") has none.
+  const LOOK_MS = 60000;
+  let sw = null;
+  let lookedMs = 0;
+  if (viewer.pageStamp !== "dev") {
+    const none = function () { viewer.saved = {}; };
+    if (!navigator.serviceWorker) none();
+    else navigator.serviceWorker.register("sw.js").then(function (reg) { sw = reg; checkSaved(); }, none);
+  }
+  async function checkSaved() {
+    if (!sw) return;
+    const list = await caches.match(new URL("build.json", location.href).href);
+    viewer.saved = list && sw.active ? await list.json() : {};
+    if (sw.active && viewer.saved.build !== viewer.pageStamp && Date.now() - lookedMs >= LOOK_MS) {
+      lookedMs = Date.now();
+      sw.active.postMessage("look");
+    }
+    draw();
+  }
+
   // Once a second: ages count up, the keepalive goes when it is due, and the location when one is due.
   // A page in the background sends no keepalive (PG-3); a closed page sends nothing.
   function tick() {
@@ -115,6 +140,7 @@
       gs.request(viewer.keepaliveIntent(now(), tapByte())).then(function (err) { viewer.keepaliveSent(err); draw(); });
     }
     gs.tick(Date.now());
+    checkSaved();
     draw();
     trk.draw();
     prof.draw();

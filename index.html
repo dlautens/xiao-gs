@@ -41,7 +41,8 @@
     <li>Open this address in Chrome. Web Bluetooth needs HTTPS; this public page is served over HTTPS.</li>
     <li>Tap Connect on the ground station line and pick <b>XIAO-GS</b>. Type the PIN only when the board does not already hold this phone's pairing.</li>
     <li>Tap Connect on the Tracker line and pick <b>XIAO-LOG</b>, or <b>HTG4-TRK</b> on the HT-G4 board. The Tracker asks for the same PIN, once per phone. Its Bluetooth is on at pad Safe.</li>
-    <li>When both lines say answering, open the interface and bookmark that address. A later visit uses the bookmark. After this test the interface reconnects to both boards with no device pick.</li>
+    <li>When both lines say answering, open the interface and bookmark that address. A later visit uses the bookmark. After this test the interface reconnects to both boards with no device pick, if Chrome's setting "Use the new permissions backend for Web Bluetooth" (chrome://flags) is on. Without it, tap Connect on each line.</li>
+    <li>Wait for "saved: opens with no signal" at the bottom of the interface. From then on the bookmark opens it with no signal.</li>
   </ol>
 
   <h2>Desktop Chrome on Linux</h2>
@@ -60,12 +61,12 @@
   <div id="r-trkLine"></div>
   <div id="r-tracker"></div>
 
-  <a class="btn" href="control.html">Open the interface</a>
-  <script src="htg4_msg.js?v=46b267e"></script>
-  <script src="patch.js?v=46b267e"></script>
-  <script src="gs_envelope.js?v=46b267e"></script>
-  <script src="flight_log.js?v=46b267e"></script>
-  <script src="log_download.js?v=46b267e"></script>
-  <script src="setup.js?v=46b267e"></script>
+  <a class="btn" id="interface" href="control.html">Open the interface</a>
+  <script src="htg4_msg.js?v=0dc405a"></script>
+  <script src="patch.js?v=0dc405a"></script>
+  <script src="gs_envelope.js?v=0dc405a"></script>
+  <script src="flight_log.js?v=0dc405a"></script>
+  <script src="log_download.js?v=0dc405a"></script>
+  <script src="setup.js?v=0dc405a"></script>
 </body>
 </html>

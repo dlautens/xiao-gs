@@ -103,9 +103,9 @@
   // subscribes (proto/gs_build.yaml). One this page can't read is a ground station on another protocol: foreign.
   function parseBuild(Msg, dv) {
     const d = decodePrefix(Msg, "gs_build", dv);
-    if (d.err) return { err: "ground station on another protocol (" + d.err + ")", foreign: true };
-    const m = d.msg;
     const FL = globalThis.FlightLog || require("./flight_log.js");
+    if (d.err) return { err: "ground station on another protocol (" + d.err + ")", foreign: FL.foreignText(Msg, "gs_build", dv) };
+    const m = d.msg;
     return { build: { version: m.fw_major + "." + m.fw_minor + "." + m.fw_patch, id: FL.buildIdText(m.build_id) } };
   }
 
@@ -549,15 +549,19 @@
     this.bleAtMs = 0; // when ble last changed
     this.heardMs = 0; // when the ground station last sent anything
     this.heard = false; // it has sent something on this connection
+    this.foreign = ""; // why, once it stated another protocol on this connection
     this.env = null; // last good envelope
     this.envAtMs = 0;
     this.fresh = false;
     this.pkt = null; // last decoded packet
     this.gsBuild = null; // the ground station's type 5 build: { version, id }; null until one is heard
     this.pageStamp = "dev"; // the commit this page was mirrored from, or "dev" (tools/web-stamp.py); the page sets it
+    this.saved = null; // the published page this phone holds for no signal, {build, protocol}, {} with none, null until
+    // page.js (checkSaved) has looked
     this.last = null; // last type 4 report, the ground station's saved packet with its stamps
     this.restored = false; // pkt is the ground station's packet from before its restart
     this.tracker = false; // the page's own link to the Tracker is up (Bluetooth or the cable)
+    this.trkForeign = ""; // why the Tracker can't be used from this page (setTracker)
     this.cable = false; // that link is the USB cable
     this.trkStatus = null; // the Tracker's status over the cable, used when there is no ground station packet
     this.profile = null; // the flight profile's Pad lines from the Tracker's read (flight_profile.js), null when not read
@@ -624,7 +628,7 @@
       // no part in it (channels.md, Unlock). flight judges it.
       if (!this.tracker) {
         tap.status = "not_sent";
-        tap.error = "connect the Tracker first";
+        tap.error = this.trkForeign ? "wrong page for the Tracker. " + this.trkForeign.replace(/\.$/, "") : "connect the Tracker first";
       } else {
         intent = { tracker: "unlock" };
       }
@@ -697,15 +701,20 @@
   Viewer.prototype.keepaliveSent = function (err) { this.keepalive.error = err || ""; };
   // The ground station link's own state, from GsLink and the page; text is a failure in words, or "".
   Viewer.prototype.setBle = function (s, nowMs, text) {
-    if (s !== this.ble) this.heard = false;
+    if (s !== this.ble) {
+      this.heard = false;
+      this.foreign = "";
+    }
     this.ble = s;
     this.bleAtMs = nowMs || 0;
     this.bleText = text || "";
   };
   // What the page can confirm about the ground station link (WEB.md, The links): cant, idle, listening, connecting, answering,
-  // quiet (connected, nothing for GS_QUIET_MS), not_heard. Answering needs something heard on this connection.
+  // foreign (on another protocol), quiet (connected, nothing for GS_QUIET_MS), not_heard. Answering needs something
+  // heard on this connection.
   Viewer.prototype.gsLink = function (nowMs) {
     if (this.ble !== "connected") return this.ble === "disconnected" ? "idle" : this.ble;
+    if (this.foreign) return "foreign";
     if (nowMs - (this.heard ? this.heardMs : this.bleAtMs) <= GS_QUIET_MS) return this.heard ? "answering" : "connecting";
     return "quiet";
   };
@@ -715,6 +724,7 @@
     listening: "listening",
     connecting: "connecting",
     answering: "answering",
+    foreign: "wrong page", // short: the line is cut beside its button
     not_heard: "not heard",
   };
   // Why, when the short word does not say it all. It shares the line, cut until a tap shows it whole (whyOpen).
@@ -734,9 +744,9 @@
   Viewer.prototype.gsLineHtml = function (nowMs) {
     const s = this.gsLink(nowMs);
     const word = s === "quiet" ? "no answer " + ageText((nowMs - (this.heard ? this.heardMs : this.bleAtMs)) / 1000) : LINK_WORDS[s];
-    const why = [LINK_WHY[s], s === "answering" ? "" : this.bleText].filter(Boolean).join(" ");
+    const why = [s === "foreign" ? this.foreign : LINK_WHY[s], s === "answering" ? "" : this.bleText].filter(Boolean).join(" ");
     const shown = word + (why ? ". " + why : "");
-    const held = this.retrying || s === "listening" || s === "connecting" || s === "answering" || s === "quiet";
+    const held = this.retrying || s === "listening" || s === "connecting" || s === "answering" || s === "foreign" || s === "quiet";
     const tap = s === "cant" ? "" : held
       ? '<button type="button" data-link="gs-off">Disconnect</button>'
       : '<button type="button" data-link="gs">Connect</button>';
@@ -744,7 +754,11 @@
       " " + esc(shown) + "</span></span>" + tap + "</div>" +
       (this.whyOpen ? '<p class="why open" data-why="gs">' + esc(shown) + "</p>" : "") + "</div>";
   };
-  Viewer.prototype.setTracker = function (up) { this.tracker = !!up; };
+  // foreign: why, when the Tracker is on another protocol (log_download.js), else "".
+  Viewer.prototype.setTracker = function (up, foreign) {
+    this.tracker = !!up;
+    this.trkForeign = foreign || "";
+  };
   // Over the cable with no ground station packet, the Rocket view uses the Tracker's status (channels.md, With a cable instead).
   Viewer.prototype.setCable = function (session) {
     this.cable = !!(session && session.up && session.overCable);
@@ -786,6 +800,7 @@
     }
     if (env.err) {
       if (!env.skip) this.err = env.err;
+      if (env.foreign) this.foreign = env.foreign;
       return;
     }
     this.env = env;
@@ -1386,12 +1401,22 @@
       (n ? '<p class="note' + (n.bad ? " bad" : "") + '">' + esc(n.text) + "</p>" : "");
   };
   // The footer on every screen: the commit this page was mirrored from beside the ground station's build, so a
-  // phone holding an old page shows a different commit than the one just published (#366).
+  // phone holding an old page shows a different commit than the one just published (#366). A published page also says
+  // what opens with no signal: this page, a newer one, or none (WEB.md, With no signal).
   Viewer.prototype.buildHtml = function () {
     const gs = this.gsBuild
       ? "ground station " + this.gsBuild.version + " build " + (this.gsBuild.id || "unknown")
       : "ground station build not heard";
-    return "page " + esc(this.pageStamp) + " &middot; " + esc(gs);
+    const s = this.saved;
+    const mine = (globalThis.FlightLog || require("./flight_log.js")).protocolText(this.Msg.TABLE.fingerprint);
+    // Only the main address moves to another protocol; this page's own stays at its folder.
+    const kept = !s ? ""
+      : !s.build ? ", <b>not saved for no signal</b>"
+      : s.build === this.pageStamp ? ", saved: opens with no signal"
+      : s.protocol === mine ? ", <b>not the newest: reload for " + esc(s.build) + "</b>"
+      : ", <b>don't reload: this address is now on another protocol, " + esc(s.protocol) + '. This page stays at <a href="' + mine + '/control.html">' +
+        mine + "/control.html</a></b>";
+    return "page " + esc(this.pageStamp) + kept + " &middot; " + esc(gs);
   };
 
   // Every region of the page as HTML text. The page writes a region only when its text changed, wherever its layout

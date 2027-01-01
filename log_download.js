@@ -346,6 +346,7 @@
     this.writing = Promise.resolve();
     this.pending = {}; // id -> when a read or write that has not answered was asked
     this.asks = 0;
+    this.foreign = false; // it stated another protocol on this connection
     this.failedAt = 0; // when the link's check (check) first failed since one last answered, or 0
   }
   Tracker.prototype.connected = function () {
@@ -411,7 +412,8 @@
     if (this.connected()) this.dev.gatt.disconnect();
     return this.open(new CableDevice(await serial.requestPort()));
   };
-  // The link is up only once the Tracker has answered the status read; until then it is connecting.
+  // The link is up only once the Tracker has answered the status read with one this page can read; until then it is
+  // connecting.
   Tracker.prototype.open = async function (dev) {
     const self = this;
     const h = this.hooks;
@@ -454,7 +456,12 @@
     });
     this.dev = dev;
     this.chr = chr;
-    h.onStatus(parseStatus(await this.track(chr.status.readValue())), true);
+    const raw = await this.track(chr.status.readValue());
+    const first = parseStatus(raw);
+    h.onStatus(first, true);
+    // A Tracker on another protocol (docs/design/messages.md, The protocol): the page sends it nothing.
+    this.foreign = !!first.err;
+    if (this.foreign) return h.onState(false, FL.foreignText(codec(), "trk_ble_status", raw), "foreign");
     h.onState(true, "", "up");
     // The flight profile's read, as bytes (flight_profile.js parses it), or null when the build has none.
     if (h.onProfile) {
@@ -470,7 +477,7 @@
   // without Chrome saying so ends as no answer after QUIET_MS. One read at a time; the cable reads its own every second.
   const CHECK_MS = 5000;
   Tracker.prototype.check = function () {
-    if (!this.connected() || this.dev.cable || Object.keys(this.pending).length) return null;
+    if (!this.connected() || this.foreign || this.dev.cable || Object.keys(this.pending).length) return null;
     const self = this;
     // A check that fails counts as unanswered from then on, until one answers.
     return this.track(this.chr.status.readValue()).then(function (v) {
@@ -701,19 +708,9 @@
   // The page's copy of one log. The Tracker's last mark ends a copy (done). The listed size is the room the log
   // takes, a little more than the file, so it only bounds progress (channels.md, Transfer and resume; #1156).
   // An open log sends a snapshot of what is written then, and Download again fetches the rest.
-  // The list's start of one log can move a little (a GPS time follows the Tracker's time fit) or change kind (board
-  // time until the fit, GPS time after); a later log of the same id opened at another power-up, seconds or more apart.
-  const START_SLACK_US = 1000000n;
-  function sameStart(a, b) {
-    if (a.gpsTime !== b.gpsTime) return true; // not comparable: the size alone tells
-    return (a.startUs > b.startUs ? a.startUs - b.startUs : b.startUs - a.startUs) <= START_SLACK_US;
-  }
-
-  function Receiver(logId, sizeBytes, start) {
+  function Receiver(logId, sizeBytes) {
     this.logId = logId >>> 0;
     this.sizeBytes = sizeBytes;
-    this.start = start; // the list's start and its kind when the copy began
-    this.listedMax = sizeBytes; // the largest size the list gave this log since: a log only grows
     this.offset = 0;
     this.parts = [];
     this.done = false;
@@ -1023,10 +1020,7 @@
     const self = this;
     st.logs.forEach(function (l) {
       const r = self.copies[l.logId];
-      if (r) {
-        r.sizeBytes = l.sizeBytes;
-        if (l.sizeBytes > r.listedMax) r.listedMax = l.sizeBytes;
-      }
+      if (r) r.sizeBytes = l.sizeBytes;
     });
     // Only the status that names this ask ends it: one from before the Tracker judged the ask names an earlier one
     // (#760), and a send that starts and ends in one pass still names it (channels.md, Log download; #1168).
@@ -1085,16 +1079,7 @@
       this.say("another download is running");
       return null;
     }
-    let r = this.copies[logId];
-    // A copy goes on only in the log it came from: the list's start is the copy's (sameStart), and the log hasn't
-    // shrunk below a size the list gave it (an open log's copy can run past the listed size, so that isn't the test).
-    // Otherwise the id names another log, and its copy starts from 0.
-    if (r && (!sameStart(r.start, l) || l.sizeBytes < r.listedMax)) {
-      delete this.saved[logId];
-      delete this.starts[logId];
-      r = null;
-    }
-    if (!r) r = this.copies[logId] = new Receiver(logId, l.sizeBytes, { startUs: l.startUs });
+    const r = this.copies[logId] || (this.copies[logId] = new Receiver(logId, l.sizeBytes));
     this.note = "";
     this.retried = -1;
     return this.ask(r);
@@ -1123,8 +1108,7 @@
     this.err = "write failed: " + err;
   };
   // A data chunk. Returns a command to write when the page must ask again from its last good offset
-  // (a failed CRC or a gap), or, when the chunk ends a full, checked copy of a closed log, the mark copied (storage.md,
-  // Copy and delete); else null. A chunk that is dropped says why, on the page and on the console.
+  // (a failed CRC or a gap), else null. A chunk that is dropped says why, on the page and on the console.
   Session.prototype.onChunk = function (chunk) {
     const r = this.copies[this.asked];
     if (!r) {
@@ -1139,10 +1123,7 @@
     const got = r.accept(chunk);
     if (got.ok) {
       this.note = "";
-      if (r.done) {
-        this.asked = 0;
-        return this.markCopied(r.logId);
-      }
+      if (r.done) this.asked = 0;
       return null;
     }
     // Once per good byte: the replaced send's later chunks fail the same way, and asking for each would end this ask.
@@ -1158,12 +1139,12 @@
     const r = this.copies[logId];
     return !!l && !!r && !l.open && r.done && r.settled === Infinity;
   };
-  // Mark copied: sent by the page itself when a download ends in a full, checked copy of a closed log the Tracker
-  // doesn't list as copied, and offered as a button when that one was refused or lost. An open log is never marked.
+  // Mark copied is the person's tap alone, since the page can't see whether the file reached the phone. It is offered
+  // once a full, checked copy of a closed log was saved (storage.md, Copy and delete).
   Session.prototype.canMarkCopied = function (logId) {
     const l = this.entry(logId);
     const r = this.requested;
-    return this.checked(logId) && !l.copied && !(r && r.logId === logId);
+    return this.checked(logId) && this.saved[logId] === this.copies[logId].offset && !l.copied && !(r && r.logId === logId);
   };
   Session.prototype.markCopied = function (logId) {
     if (!this.canMarkCopied(logId)) return null;
@@ -1248,7 +1229,7 @@
     const r = this.copies[logId];
     if (!r) return "";
     const dmg = r.corrupt ? ", the log has a damaged record" : "";
-    if (this.checked(logId)) return "full copy, checked" + (this.saved[logId] === r.offset ? ", saved" : ", not saved yet") + dmg;
+    if (this.checked(logId)) return "full copy, checked" + (this.saved[logId] === r.offset ? ", sent to the phone: check the file is there" : ", not saved yet") + dmg;
     if (this.asked === logId) return "downloading " + sizeText(r.offset) + " of about " + sizeText(r.sizeBytes) + dmg;
     if (r.done) {
       const l = this.entry(logId);
@@ -1271,7 +1252,7 @@
   // milliseconds. The page says so and does not ask again.
   const QUIET_MS = 5000;
   // What the page can confirm about the Tracker link: cant, idle, listening, connecting, up (answering), quiet (a read
-  // or write unanswered for QUIET_MS), not_heard.
+  // or write unanswered for QUIET_MS), foreign (on another protocol), not_heard.
   Session.prototype.linkState = function (nowMs) {
     if ((this.link === "up" || this.link === "connecting") && this.waiting && nowMs - this.waiting > QUIET_MS) return "quiet";
     return this.link;
@@ -1282,6 +1263,7 @@
     listening: "listening",
     connecting: "connecting",
     up: "answering",
+    foreign: "wrong page", // short: the line is cut beside its button
     not_heard: "not heard",
   };
   // Why, when the short word does not say it all. It shares the line, cut until a tap shows it whole (whyOpen).
@@ -1298,7 +1280,7 @@
     const word = s === "quiet" ? "no answer " + Math.round((nowMs - this.waiting) / 1000) + " s" : LINK_WORDS[s];
     const why = [LINK_WHY[s], s === "up" ? "" : this.state].filter(Boolean).join(" ");
     const shown = word + (why ? ". " + why : "");
-    const held = this.retrying || s === "listening" || s === "connecting" || s === "up" || s === "quiet";
+    const held = this.retrying || s === "listening" || s === "connecting" || s === "up" || s === "foreign" || s === "quiet";
     const tap = s === "cant" ? "" : held
       ? '<button type="button" data-log="disconnect" data-id="0">Disconnect</button>'
       : '<button type="button" data-log="connect" data-id="0">Connect</button>';
@@ -1371,6 +1353,7 @@
     const btn = function (act, id, label, cls) {
       return '<button type="button"' + (cls ? ' class="' + cls + '"' : "") + ' data-log="' + act + '" data-id="' + id + '">' + esc(label) + "</button>";
     };
+    if (this.link === "foreign") return '<p class="note bad">' + esc(this.state) + "</p>";
     if (!this.up) {
       return '<p class="note">Connect the Tracker for its logs, the flight profile and the unlock. Its Bluetooth is on at pad Safe, ' +
         "or in Retrieval after Turn on rocket Bluetooth. By cable: a USB cable from a computer running Chrome.</p>";

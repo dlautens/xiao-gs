@@ -37,6 +37,18 @@
     return (id >>> 4).toString(16).padStart(7, "0") + ((id & 0xf) !== 0 ? "-dirty" : "");
   }
 
+  // A protocol as people see it: eight hex digits, the name of its published folder.
+  function protocolText(fp) { return (fp >>> 0).toString(16).padStart(8, "0"); }
+  // Why a board's message can't be read here: its layout states another protocol (docs/design/messages.md, The protocol).
+  // The number is shown only from a message of the size this page knows, where the field is where this page looks.
+  function foreignText(M, layout, bytes) {
+    const lay = M.TABLE.wire.find(function (l) { return l.name === layout; });
+    const theirs = bytes.byteLength === lay.size
+      ? new DataView(bytes.buffer, bytes.byteOffset, lay.size).getUint32(M.fieldOf(layout, "fingerprint").offset, true) : 0;
+    return (theirs ? "It is on protocol " + protocolText(theirs) : "It is on another protocol") + ", this page is on " +
+      protocolText(M.TABLE.fingerprint) + ". The page and both boards need the same build.";
+  }
+
   function build(bytes, M) {
     M = M || root.HTG4Msg;
     let log;
@@ -320,6 +332,6 @@
     };
   }
 
-  root.FlightLog = { build: build, buildIdText: buildIdText, leapS: leapS, LEAP_S: LEAP_S, GPS_EPOCH_MS: GPS_EPOCH_MS };
+  root.FlightLog = { build: build, buildIdText: buildIdText, protocolText: protocolText, foreignText: foreignText, leapS: leapS, LEAP_S: LEAP_S, GPS_EPOCH_MS: GPS_EPOCH_MS };
   if (typeof module !== "undefined") module.exports = root.FlightLog;
 })(typeof window !== "undefined" ? window : globalThis);

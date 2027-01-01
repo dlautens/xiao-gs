@@ -56,6 +56,10 @@
     }
   }
 
+  // The interface opens in this protocol's folder, the page to fly from (WEB.md, Where it's served). The folder's own
+  // setup page is there already, and a local copy (no ?v= stamp) has no folder.
+  const own = "/" + FlightLog.protocolText(HTG4Msg.TABLE.fingerprint) + "/";
+  if (document.currentScript.src.includes("?v=") && !location.pathname.includes(own)) $("interface").href = "." + own + "control.html";
   if (!navigator.bluetooth) setSt("", "cant");
   setInterval(function () { draw(); trk.draw(); }, 1000);
   draw();
